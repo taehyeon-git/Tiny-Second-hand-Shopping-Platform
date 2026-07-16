@@ -1,0 +1,52 @@
+# 테스트
+
+## 명령
+
+```powershell
+cd backend
+.\gradlew.bat test
+
+cd ..\frontend
+npm run lint
+npm test -- --run
+npm run build
+
+# 전체 Docker가 실행 중인 상태에서
+npx playwright install chromium
+npm run e2e -- --project=chromium
+```
+
+## 백엔드 범위
+
+- 단위: 비밀번호 정책, 상품 가격·상태, 거래 상태 그래프, 규칙 기반 사기 위험 점수
+- 통합: 가입·로그인, 상품·검색·이미지, 채팅, 구매 요청·수락, Mock 결제, 배송/직거래, 구매 확정, 후기, 신고·관리자 처리
+- 보안: 인증/CSRF/RBAC/객체 권한, SQL Injection 형태 입력, XSS, 파일 시그니처, 금액 조작, 배송지 접근
+- 동시성: 동일 상품 요청 동시 수락과 Idempotency Key 중복 결제
+
+`CoreFlowIntegrationTest`와 `ConcurrencyIntegrationTest`는 Testcontainers의 PostgreSQL 16과 Redis 7에서 실행되어 H2와 실제 DB의 차이를 피합니다.
+
+## 프런트엔드 범위
+
+- ProductCard 상태·가격 렌더링
+- 인증 및 관리자 라우트 가드
+- 날짜·금액·상태 표시 유틸리티
+- Playwright 일반 거래, 신고 처리, 접근 통제 시나리오
+
+## E2E 시나리오
+
+1. 일반 거래: 판매자 상품 등록 → 구매자 검색/채팅/요청 → 판매자 수락 → 결제/배송 → 구매 확정/후기
+2. 신고 처리: 구매자 신고 → 관리자 검토·숨김·사유 입력 → 결과 확인
+3. 접근 통제: 타인 상품/채팅 접근과 일반 회원 관리자 접근 거부
+
+E2E는 각 계정으로 로그인하며 실행 전에 개발 시드가 존재해야 합니다. 데이터가 이전 실행에서 변경되어 재현이 어려우면 별도 E2E용 Compose 프로젝트/DB 볼륨을 사용하거나 테스트가 생성한 고유 제목을 기준으로 정리하십시오.
+
+## 수동 Smoke Check
+
+```powershell
+Invoke-WebRequest http://localhost/healthz
+Invoke-RestMethod 'http://localhost/api/products?size=1'
+Invoke-RestMethod http://localhost/actuator/health
+docker compose ps
+```
+
+모든 서비스가 `healthy`, health 응답이 `UP`, 상품 JSON이 반환되어야 합니다. 이미지 업로드와 WebSocket은 브라우저 네트워크 탭에서 `/api/products/{id}/images` 2xx 및 `/ws` 연결을 확인합니다.

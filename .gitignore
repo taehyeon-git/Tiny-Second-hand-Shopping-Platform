@@ -1,0 +1,14 @@
+.env
+.idea/
+.vscode/
+*.iml
+*.log
+.DS_Store
+backend/.gradle/
+backend/build/
+backend/data/
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+*.tsbuildinfo

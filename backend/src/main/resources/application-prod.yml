@@ -1,0 +1,9 @@
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
+        same-site: strict
+app:
+  seed:
+    enabled: false

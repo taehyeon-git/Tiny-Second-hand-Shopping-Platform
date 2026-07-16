@@ -1,0 +1,5 @@
+app:
+  storage:
+    provider: ${APP_STORAGE_PROVIDER:local}
+  seed:
+    enabled: true

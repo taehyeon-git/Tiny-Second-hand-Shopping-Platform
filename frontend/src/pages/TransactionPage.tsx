@@ -1,0 +1,205 @@
+import {
+  ArrowLeft,
+  Check,
+  CircleDollarSign,
+  Clock3,
+  MapPin,
+  PackageCheck,
+  ShieldAlert,
+  Star,
+  Truck,
+  XCircle,
+} from 'lucide-react'
+import { FormEvent, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from 'react-router-dom'
+import { Loading } from '../components/Loading'
+import { StatusBadge } from '../components/StatusBadge'
+import { api, ensureCsrf, errorMessage } from '../lib/api'
+import { dateTime, statusLabel, tradeLabel, won } from '../lib/format'
+import { useAuth } from '../store/auth'
+import type { Trade } from '../types'
+
+type Action = 'address' | 'ship' | 'schedule' | 'review' | 'cancel' | 'dispute' | null
+
+export function TransactionPage() {
+  const { transactionId } = useParams()
+  const user = useAuth((state) => state.user)!
+  const queryClient = useQueryClient()
+  const [action, setAction] = useState<Action>(null)
+  const [notice, setNotice] = useState('')
+  const trade = useQuery({
+    queryKey: ['transaction', transactionId],
+    queryFn: () => api.get<Trade>(`/transactions/${transactionId}`).then((r) => r.data),
+  })
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['transaction', transactionId] })
+    void queryClient.invalidateQueries({ queryKey: ['transactions'] })
+  }
+
+  const simpleAction = useMutation({
+    mutationFn: async ({ endpoint, body }: { endpoint: string; body?: unknown }) => {
+      await ensureCsrf()
+      return api.post(endpoint, body)
+    },
+    onSuccess: () => { setAction(null); setNotice('처리가 완료되었습니다.'); refresh() },
+    onError: (error) => setNotice(errorMessage(error)),
+  })
+  const pay = useMutation({
+    mutationFn: async () => {
+      await ensureCsrf()
+      const key = `pay-${transactionId}-${crypto.randomUUID()}`
+      return api.post(
+        `/payments/transactions/${transactionId}`,
+        { amount: trade.data?.agreedPrice },
+        { headers: { 'Idempotency-Key': key } },
+      )
+    },
+    onSuccess: () => { setNotice('Mock 결제가 안전하게 승인되었습니다.'); refresh() },
+    onError: (error) => setNotice(errorMessage(error)),
+  })
+
+  if (trade.isLoading) return <Loading label="거래 정보를 불러오는 중" />
+  if (!trade.data) return <div className="page-container">거래를 찾을 수 없습니다.</div>
+  const item = trade.data
+  const buyer = item.buyerId === user.id
+  const seller = item.sellerId === user.id
+
+  function endpoint(suffix: string) {
+    return `/transactions/${item.id}${suffix}`
+  }
+
+  function submitModal(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    if (action === 'address') {
+      simpleAction.mutate({ endpoint: `/deliveries/transactions/${item.id}/address`, body: Object.fromEntries(data) })
+    } else if (action === 'ship') {
+      simpleAction.mutate({ endpoint: `/deliveries/transactions/${item.id}/ship`, body: Object.fromEntries(data) })
+    } else if (action === 'schedule') {
+      const meeting = String(data.get('meetingAt'))
+      simpleAction.mutate({
+        endpoint: `/deliveries/transactions/${item.id}/direct-schedules`,
+        body: { location: data.get('location'), meetingAt: new Date(meeting).toISOString() },
+      })
+    } else if (action === 'review') {
+      simpleAction.mutate({ endpoint: '/reviews', body: { transactionId: item.id, rating: Number(data.get('rating')), content: data.get('content') } })
+    } else if (action === 'cancel') {
+      simpleAction.mutate({ endpoint: endpoint('/cancel'), body: { reason: data.get('reason') } })
+    } else if (action === 'dispute') {
+      simpleAction.mutate({ endpoint: '/disputes', body: { transactionId: item.id, reason: data.get('reason') } })
+    }
+  }
+
+  const buttons: React.ReactNode[] = []
+  if (seller && item.status === 'REQUESTED') {
+    buttons.push(<button key="accept" className="button primary" onClick={() => simpleAction.mutate({ endpoint: endpoint('/accept') })}><Check /> 구매 요청 수락</button>)
+    buttons.push(<button key="reject" className="button secondary" onClick={() => {
+      const reason = window.prompt('거절 사유를 입력해 주세요.') || '판매자 사정으로 거래가 어렵습니다.'
+      simpleAction.mutate({ endpoint: endpoint('/reject'), body: { reason } })
+    }}><XCircle /> 거절</button>)
+  }
+  if (buyer && item.status === 'PAYMENT_PENDING') {
+    buttons.push(<button key="address" className="button secondary" onClick={() => setAction('address')}><MapPin /> 배송지 등록</button>)
+    buttons.push(<button key="pay" className="button primary" disabled={pay.isPending} onClick={() => {
+      if (window.confirm(`${won(item.agreedPrice)}을 Mock 결제로 승인할까요?`)) pay.mutate()
+    }}><CircleDollarSign /> {pay.isPending ? '승인 중…' : '안전 결제'}</button>)
+  }
+  if (seller && item.status === 'PAID' && item.tradeMethod === 'SHIPPING') {
+    buttons.push(<button key="ship" className="button primary" onClick={() => setAction('ship')}><Truck /> 송장 등록·발송</button>)
+  }
+  if (item.status === 'PAID' && item.tradeMethod === 'DIRECT') {
+    buttons.push(<button key="schedule" className="button primary" onClick={() => setAction('schedule')}><MapPin /> 직거래 일정 제안</button>)
+  }
+  if (buyer && item.status === 'SHIPPED') {
+    buttons.push(<button key="delivered" className="button secondary" onClick={() => simpleAction.mutate({ endpoint: `/deliveries/transactions/${item.id}/delivered` })}><PackageCheck /> 상품 수령</button>)
+  }
+  if (buyer && ['DELIVERED', 'DIRECT_MEETING_PENDING'].includes(item.status)) {
+    buttons.push(<button key="confirm" className="button primary" onClick={() => {
+      if (window.confirm('상품 상태를 확인했고 구매를 확정할까요?')) simpleAction.mutate({ endpoint: `/deliveries/transactions/${item.id}/confirm` })
+    }}><Check /> 구매 확정</button>)
+  }
+  if (item.status === 'COMPLETED') {
+    buttons.push(<button key="review" className="button primary" onClick={() => setAction('review')}><Star /> 후기 작성</button>)
+  }
+  if (['REQUESTED', 'ACCEPTED', 'PAYMENT_PENDING', 'PAID', 'PREPARING_SHIPMENT'].includes(item.status)) {
+    buttons.push(<button key="cancel" className="button ghost danger" onClick={() => setAction('cancel')}>거래 취소 요청</button>)
+  }
+  if (['PAID', 'PREPARING_SHIPMENT', 'SHIPPED', 'DELIVERED', 'DIRECT_MEETING_PENDING'].includes(item.status)) {
+    buttons.push(<button key="dispute" className="button ghost danger" onClick={() => setAction('dispute')}><ShieldAlert /> 분쟁 신청</button>)
+  }
+
+  return (
+    <div className="page-container transaction-page">
+      <Link className="back-link dark" to="/transactions"><ArrowLeft /> 거래 내역</Link>
+      <header className="transaction-header">
+        <div><p className="eyebrow">TRANSACTION #{item.id}</p><h1>{item.productTitle}</h1><p>{item.buyerNickname} 구매 · {item.sellerNickname} 판매</p></div>
+        <div><StatusBadge status={item.status} /><strong>{won(item.agreedPrice)}</strong><span>{tradeLabel(item.tradeMethod)}</span></div>
+      </header>
+      {notice && <div className="inline-notice" role="status">{notice}<button onClick={() => setNotice('')}>×</button></div>}
+
+      <div className="transaction-layout">
+        <section className="transaction-timeline">
+          <h2>거래 진행 상황</h2>
+          {item.history.map((history, index) => (
+            <div className={index === item.history.length - 1 ? 'timeline-item current' : 'timeline-item'} key={`${history.to}-${index}`}>
+              <span>{index === item.history.length - 1 ? <Clock3 /> : <Check />}</span>
+              <div><strong>{statusLabel(history.to)}</strong><p>{history.reason || '상태가 변경되었습니다.'}</p><small>{dateTime(history.createdAt)}</small></div>
+            </div>
+          ))}
+        </section>
+        <aside className="transaction-summary">
+          <h2>결제·거래 정보</h2>
+          <dl>
+            <div><dt>상품 금액</dt><dd>{won(item.agreedPrice)}</dd></div>
+            <div><dt>거래 방식</dt><dd>{tradeLabel(item.tradeMethod)}</dd></div>
+            <div><dt>구매자</dt><dd>{item.buyerNickname}</dd></div>
+            <div><dt>판매자</dt><dd>{item.sellerNickname}</dd></div>
+          </dl>
+          <div className="transaction-actions">{buttons}</div>
+          <p className="safe-payment-note"><ShieldAlert /> 결제수단의 카드번호와 CVC는 다시마켓에 저장되지 않습니다.</p>
+        </aside>
+      </div>
+
+      {action && (
+        <div className="modal-backdrop" onMouseDown={() => setAction(null)}>
+          <form className="modal" onSubmit={submitModal} onMouseDown={(e) => e.stopPropagation()}>
+            <div className="modal-title"><h2>{modalTitle(action)}</h2><button type="button" onClick={() => setAction(null)}>×</button></div>
+            {action === 'address' && <>
+              <label>받는 분<input name="recipientName" maxLength={100} required /></label>
+              <label>연락처<input name="phone" pattern="[0-9+ -]{8,20}" required /></label>
+              <label>우편번호<input name="postalCode" pattern="[0-9-]{5,10}" required /></label>
+              <label>주소<input name="address" maxLength={300} required /></label>
+              <label>상세 주소<input name="detailAddress" maxLength={200} /></label>
+            </>}
+            {action === 'ship' && <>
+              <label>택배사<input name="courier" maxLength={80} required placeholder="예: 우체국택배" /></label>
+              <label>송장번호<input name="trackingNumber" pattern="[A-Za-z0-9-]{6,40}" required /></label>
+            </>}
+            {action === 'schedule' && <>
+              <label>만날 장소<input name="location" minLength={2} maxLength={300} required /></label>
+              <label>약속 시간<input name="meetingAt" type="datetime-local" required /></label>
+            </>}
+            {action === 'review' && <>
+              <label>별점<select name="rating" defaultValue="5">{[5, 4, 3, 2, 1].map((value) => <option key={value} value={value}>{'★'.repeat(value)} {value}점</option>)}</select></label>
+              <label>거래 후기<textarea name="content" minLength={2} maxLength={1000} required /></label>
+            </>}
+            {(action === 'cancel' || action === 'dispute') && <label>상세 사유<textarea name="reason" minLength={10} maxLength={2000} required /></label>}
+            <button className="button primary wide" disabled={simpleAction.isPending}>확인하고 진행</button>
+          </form>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function modalTitle(action: Exclude<Action, null>) {
+  return {
+    address: '배송지 등록',
+    ship: '배송 정보 입력',
+    schedule: '직거래 일정 제안',
+    review: '거래 후기 작성',
+    cancel: '거래 취소 요청',
+    dispute: '분쟁 신청',
+  }[action]
+}

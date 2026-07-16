@@ -1,0 +1,13 @@
+#!/bin/sh
+
+APP_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+JAVA_EXE="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+
+if ! command -v "$JAVA_EXE" >/dev/null 2>&1; then
+  echo "Java 실행 파일을 찾을 수 없습니다. JAVA_HOME을 Java 21 이상으로 설정해 주세요." >&2
+  exit 1
+fi
+
+exec "$JAVA_EXE" ${JAVA_OPTS:-} ${GRADLE_OPTS:-} \
+  -classpath "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" \
+  org.gradle.wrapper.GradleWrapperMain "$@"

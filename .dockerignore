@@ -1,0 +1,8 @@
+.git
+.env
+**/build
+**/.gradle
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report
