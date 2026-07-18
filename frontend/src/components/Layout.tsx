@@ -12,14 +12,16 @@ import {
   X,
 } from 'lucide-react'
 import { FormEvent, useState } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { useAuth } from '../store/auth'
 
 export function Layout() {
-  const { user, logout } = useAuth()
+  const { user, logout, sessionNotice, clearSessionNotice } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  const chatRoute = location.pathname === '/chat' || location.pathname.startsWith('/chat/')
   const [menuOpen, setMenuOpen] = useState(false)
   const [query, setQuery] = useState('')
   const unread = useQuery({
@@ -37,12 +39,16 @@ export function Layout() {
   }
 
   async function signOut() {
-    await logout()
-    navigate('/')
+    try {
+      await logout()
+      navigate('/')
+    } catch {
+      navigate('/login')
+    }
   }
 
   return (
-    <div className="app-shell">
+    <div className={chatRoute ? 'app-shell chat-shell' : 'app-shell'}>
       <a className="skip-link" href="#main-content">본문으로 바로가기</a>
       <header className="site-header">
         <div className="topbar">
@@ -119,11 +125,19 @@ export function Layout() {
         </div>
       </header>
 
+      {sessionNotice && (
+        <div className="session-warning" role="alert">
+          <span>{sessionNotice} 동시에 두 계정을 테스트하려면 localhost와 127.0.0.1을 각각 사용해 주세요.</span>
+          <Link to="/login">로그인 확인</Link>
+          <button type="button" aria-label="세션 안내 닫기" onClick={clearSessionNotice}>×</button>
+        </div>
+      )}
+
       <main id="main-content">
         <Outlet />
       </main>
 
-      <footer className="site-footer">
+      {!chatRoute && <footer className="site-footer">
         <div className="footer-inner">
           <div>
             <Link className="footer-brand" to="/">다시마켓</Link>
@@ -140,7 +154,7 @@ export function Layout() {
             © 2026 Dasi Market. Local development edition.
           </p>
         </div>
-      </footer>
+      </footer>}
     </div>
   )
 }

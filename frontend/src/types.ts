@@ -102,6 +102,19 @@ export interface Trade {
   }>
 }
 
+export interface Delivery {
+  id: number
+  transactionId: number
+  recipientName: string
+  maskedPhone: string
+  postalCode: string
+  address: string
+  detailAddress?: string
+  courier?: string
+  trackingNumber?: string
+  status: string
+}
+
 export interface ApiErrorBody {
   code?: string
   message?: string

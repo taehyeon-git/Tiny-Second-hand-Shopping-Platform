@@ -12,6 +12,7 @@
 | XSS·SQL Injection | Bean Validation, 위험 HTML 차단, React 기본 escaping, JPA parameter binding, 허용 목록 정렬, CSP |
 | 악성 업로드 | JPEG/PNG만 허용, 확장자·MIME·magic bytes·ImageIO 검사, SVG/이중 확장자/경로 차단, 임의 키, 크기·개수 제한 |
 | 결제 조작·재전송 | 서버 금액 재계산, 구매자 검사, 거래 잠금, Idempotency Key, HMAC Webhook, 이벤트 고유 제약 |
+| 공유 쿠키로 인한 계정 혼선 | 탭별 예상 사용자 ID, 서버 변경 요청 교차 검증, 응답 사용자 헤더 검증, 계정 변경 시 사용자 캐시 폐기 |
 | 개인정보 노출 | 배송지·전화·직거래 위치 AES-GCM 암호화, DTO 마스킹, 당사자 제한, 로그 미출력 |
 | 도배·남용 | 로그인, 가입, 상품, 채팅, 신고, 결제별 Redis 고정 창 Rate Limit |
 

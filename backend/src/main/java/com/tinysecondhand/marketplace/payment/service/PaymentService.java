@@ -3,6 +3,7 @@ package com.tinysecondhand.marketplace.payment.service;
 import com.tinysecondhand.marketplace.common.error.BusinessException;
 import com.tinysecondhand.marketplace.common.error.ErrorCode;
 import com.tinysecondhand.marketplace.common.security.RateLimitService;
+import com.tinysecondhand.marketplace.delivery.repository.DeliveryRepository;
 import com.tinysecondhand.marketplace.payment.entity.Payment;
 import com.tinysecondhand.marketplace.payment.entity.PaymentStatus;
 import com.tinysecondhand.marketplace.payment.entity.Refund;
@@ -11,6 +12,7 @@ import com.tinysecondhand.marketplace.payment.repository.PaymentRepository;
 import com.tinysecondhand.marketplace.payment.repository.RefundRepository;
 import com.tinysecondhand.marketplace.product.entity.SaleStatus;
 import com.tinysecondhand.marketplace.notification.service.NotificationService;
+import com.tinysecondhand.marketplace.product.entity.TradeMethod;
 import com.tinysecondhand.marketplace.trade.dto.TradeDtos;
 import com.tinysecondhand.marketplace.trade.entity.TradeStatus;
 import com.tinysecondhand.marketplace.trade.entity.TradeTransaction;
@@ -28,6 +30,7 @@ public class PaymentService {
     private final RateLimitService limits;
     private final NotificationService notifications;
     private final RefundRepository refunds;
+    private final DeliveryRepository deliveries;
 
     public PaymentService(
             PaymentRepository payments,
@@ -35,13 +38,15 @@ public class PaymentService {
             TradeService trades,
             RateLimitService limits,
             NotificationService notifications,
-            RefundRepository refunds) {
+            RefundRepository refunds,
+            DeliveryRepository deliveries) {
         this.payments = payments;
         this.provider = provider;
         this.trades = trades;
         this.limits = limits;
         this.notifications = notifications;
         this.refunds = refunds;
+        this.deliveries = deliveries;
     }
 
     @Transactional
@@ -65,6 +70,10 @@ public class PaymentService {
         }
         if (transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
             throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
+        }
+        if (transaction.getTradeMethod() == TradeMethod.SHIPPING
+                && !deliveries.existsByTransactionId(transactionId)) {
+            throw new BusinessException(ErrorCode.INVALID_STATE, "배송지를 먼저 등록한 후 결제해 주세요.");
         }
         long amount = transaction.getAgreedPrice();
         if (clientAmount != null && clientAmount != amount) {

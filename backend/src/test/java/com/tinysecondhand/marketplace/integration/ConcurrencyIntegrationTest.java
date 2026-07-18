@@ -3,6 +3,7 @@ package com.tinysecondhand.marketplace.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tinysecondhand.marketplace.category.repository.CategoryRepository;
+import com.tinysecondhand.marketplace.delivery.service.DeliveryService;
 import com.tinysecondhand.marketplace.payment.service.PaymentService;
 import com.tinysecondhand.marketplace.product.entity.Product;
 import com.tinysecondhand.marketplace.product.entity.ProductCondition;
@@ -66,6 +67,7 @@ class ConcurrencyIntegrationTest {
     @Autowired TradeTransactionRepository transactions;
     @Autowired TradeService trades;
     @Autowired PaymentService payments;
+    @Autowired DeliveryService deliveryService;
     @Autowired PasswordEncoder passwordEncoder;
 
     @Test
@@ -112,6 +114,15 @@ class ConcurrencyIntegrationTest {
                 .isEqualTo(SaleStatus.RESERVED);
 
         var payable = transactions.findAllByProductIdAndStatus(product.getId(), TradeStatus.PAYMENT_PENDING).getFirst();
+        deliveryService.registerAddress(
+                payable.getId(),
+                payable.getBuyer().getId(),
+                new TradeDtos.DeliveryAddressRequest(
+                        "동시성 구매자",
+                        "010-1234-5678",
+                        "04001",
+                        "서울 마포구 테스트로 1",
+                        "101호"));
         String idempotencyKey = "payment-idempotency-test-0001";
         TradeDtos.PaymentResponse paid = payments.pay(
                 payable.getId(), payable.getBuyer().getId(), idempotencyKey, payable.getAgreedPrice());

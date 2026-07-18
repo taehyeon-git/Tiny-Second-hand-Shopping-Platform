@@ -115,8 +115,10 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(allowedOrigins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(
-                "Content-Type", "Accept", "X-XSRF-TOKEN", "X-Request-Id", "Idempotency-Key"));
-        configuration.setExposedHeaders(List.of("X-Request-Id", "Location"));
+                "Content-Type", "Accept", "X-XSRF-TOKEN", "X-Request-Id",
+                "X-Expected-User-Id", "Idempotency-Key"));
+        configuration.setExposedHeaders(List.of(
+                "X-Request-Id", "X-Authenticated-User-Id", "Location"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

@@ -9,6 +9,8 @@ public enum ErrorCode {
     ACCOUNT_LOCKED(HttpStatus.LOCKED, "잠시 후 다시 로그인해 주세요."),
     ACCOUNT_SUSPENDED(HttpStatus.FORBIDDEN, "이용이 제한된 계정입니다."),
     ACCESS_DENIED(HttpStatus.FORBIDDEN, "이 작업을 수행할 권한이 없습니다."),
+    SESSION_USER_MISMATCH(HttpStatus.CONFLICT,
+            "다른 탭에서 로그인 계정이 변경되었습니다. 현재 화면에서는 작업을 진행하지 않았습니다."),
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "요청한 정보를 찾을 수 없습니다."),
     DUPLICATE_RESOURCE(HttpStatus.CONFLICT, "이미 등록된 정보입니다."),
     INVALID_STATE(HttpStatus.CONFLICT, "현재 상태에서는 수행할 수 없는 작업입니다."),

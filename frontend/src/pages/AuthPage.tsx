@@ -94,7 +94,11 @@ function LoginForm() {
       <div className="form-options"><label className="check-label"><input type="checkbox" /> 로그인 유지</label><Link to="/forgot-password">비밀번호 찾기</Link></div>
       <button className="button primary wide large" disabled={isSubmitting}>{isSubmitting ? '로그인 중…' : '로그인'}</button>
       <p className="auth-switch">아직 계정이 없나요? <Link to="/signup">회원가입</Link></p>
-      <div className="dev-accounts"><strong>개발 계정</strong><p>판매자 seller / Seller1234! · 구매자 buyer / Buyer1234!</p></div>
+      <div className="dev-accounts">
+        <strong>개발 계정</strong>
+        <p>판매자 seller / Seller1234! · 구매자 buyer / Buyer1234!</p>
+        <p>동시 테스트: 판매자는 localhost, 구매자는 127.0.0.1 주소를 사용하세요.</p>
+      </div>
     </form>
   )
 }
@@ -141,10 +145,9 @@ function ForgotForm() {
   const [devToken, setDevToken] = useState('')
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const email = String(new FormData(event.currentTarget).get('email'))
     try {
       await ensureCsrf()
-      const form = new FormData(event.currentTarget)
-      const email = String(form.get('email'))
       await api.post('/auth/password/reset/request', { email })
       try {
         const { data } = await api.get<{ resetToken: string }>(`/dev/mailbox/${encodeURIComponent(email)}`)

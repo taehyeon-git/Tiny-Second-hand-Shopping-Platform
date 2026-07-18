@@ -10,6 +10,7 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react'
+import axios from 'axios'
 import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
@@ -18,7 +19,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { api, ensureCsrf, errorMessage } from '../lib/api'
 import { dateTime, statusLabel, tradeLabel, won } from '../lib/format'
 import { useAuth } from '../store/auth'
-import type { Trade } from '../types'
+import type { Delivery, Trade } from '../types'
 
 type Action = 'address' | 'ship' | 'schedule' | 'review' | 'cancel' | 'dispute' | null
 
@@ -32,9 +33,23 @@ export function TransactionPage() {
     queryKey: ['transaction', transactionId],
     queryFn: () => api.get<Trade>(`/transactions/${transactionId}`).then((r) => r.data),
   })
+  const delivery = useQuery({
+    queryKey: ['delivery', transactionId],
+    queryFn: async () => {
+      try {
+        return (await api.get<Delivery>(`/deliveries/transactions/${transactionId}`)).data
+      } catch (error) {
+        if (axios.isAxiosError(error) && error.response?.status === 404) return null
+        throw error
+      }
+    },
+    enabled: Boolean(trade.data && trade.data.tradeMethod === 'SHIPPING'),
+    retry: false,
+  })
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['transaction', transactionId] })
     void queryClient.invalidateQueries({ queryKey: ['transactions'] })
+    void queryClient.invalidateQueries({ queryKey: ['delivery', transactionId] })
   }
 
   const simpleAction = useMutation({
@@ -42,11 +57,21 @@ export function TransactionPage() {
       await ensureCsrf()
       return api.post(endpoint, body)
     },
-    onSuccess: () => { setAction(null); setNotice('처리가 완료되었습니다.'); refresh() },
+    onSuccess: (response, variables) => {
+      if (variables.endpoint.endsWith('/address')) {
+        queryClient.setQueryData(['delivery', transactionId], response.data as Delivery)
+      }
+      setAction(null)
+      setNotice('처리가 완료되었습니다.')
+      refresh()
+    },
     onError: (error) => setNotice(errorMessage(error)),
   })
   const pay = useMutation({
     mutationFn: async () => {
+      if (trade.data?.tradeMethod === 'SHIPPING' && !delivery.data) {
+        throw new Error('배송지를 먼저 등록한 후 결제해 주세요.')
+      }
       await ensureCsrf()
       const key = `pay-${transactionId}-${crypto.randomUUID()}`
       return api.post(
@@ -100,10 +125,15 @@ export function TransactionPage() {
     }}><XCircle /> 거절</button>)
   }
   if (buyer && item.status === 'PAYMENT_PENDING') {
-    buttons.push(<button key="address" className="button secondary" onClick={() => setAction('address')}><MapPin /> 배송지 등록</button>)
-    buttons.push(<button key="pay" className="button primary" disabled={pay.isPending} onClick={() => {
+    if (item.tradeMethod === 'SHIPPING') {
+      buttons.push(delivery.data
+        ? <button key="address-complete" className="button secondary" disabled><Check /> 배송지 등록 완료</button>
+        : <button key="address" className="button secondary" disabled={delivery.isLoading} onClick={() => setAction('address')}><MapPin /> 배송지 등록</button>)
+    }
+    const addressRequired = item.tradeMethod === 'SHIPPING' && !delivery.data
+    buttons.push(<button key="pay" className="button primary" disabled={pay.isPending || delivery.isLoading || addressRequired} onClick={() => {
       if (window.confirm(`${won(item.agreedPrice)}을 Mock 결제로 승인할까요?`)) pay.mutate()
-    }}><CircleDollarSign /> {pay.isPending ? '승인 중…' : '안전 결제'}</button>)
+    }} title={addressRequired ? '배송지를 먼저 등록해 주세요.' : undefined}><CircleDollarSign /> {pay.isPending ? '승인 중…' : '안전 결제'}</button>)
   }
   if (seller && item.status === 'PAID' && item.tradeMethod === 'SHIPPING') {
     buttons.push(<button key="ship" className="button primary" onClick={() => setAction('ship')}><Truck /> 송장 등록·발송</button>)
@@ -156,6 +186,19 @@ export function TransactionPage() {
             <div><dt>구매자</dt><dd>{item.buyerNickname}</dd></div>
             <div><dt>판매자</dt><dd>{item.sellerNickname}</dd></div>
           </dl>
+          {item.tradeMethod === 'SHIPPING' && (
+            <div className={delivery.data ? 'delivery-summary ready' : 'delivery-summary'}>
+              <strong>{delivery.data ? '배송지 등록 완료' : '배송지 등록 필요'}</strong>
+              {delivery.data ? (
+                <p>
+                  {delivery.data.recipientName} · {delivery.data.maskedPhone}<br />
+                  ({delivery.data.postalCode}) {delivery.data.address} {delivery.data.detailAddress || ''}
+                </p>
+              ) : (
+                <p>구매자가 배송지를 등록해야 결제를 진행할 수 있습니다.</p>
+              )}
+            </div>
+          )}
           <div className="transaction-actions">{buttons}</div>
           <p className="safe-payment-note"><ShieldAlert /> 결제수단의 카드번호와 CVC는 다시마켓에 저장되지 않습니다.</p>
         </aside>
