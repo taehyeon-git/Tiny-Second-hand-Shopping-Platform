@@ -98,6 +98,8 @@ npm run dev
 
 로컬 프런트는 `http://localhost:5173`, 백엔드는 `http://localhost:8080`입니다.
 
+Docker 없이 토스 TEST 결제창을 확인하려면 `frontend/.env.local`에 `VITE_TOSS_CLIENT_KEY=test_ck_...`를 설정하십시오. Docker Compose는 루트 `.env`의 `TOSS_CLIENT_KEY`를 프런트 빌드 인자로 전달합니다.
+
 ## 테스트
 
 ```powershell
