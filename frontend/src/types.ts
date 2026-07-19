@@ -124,6 +124,36 @@ export interface DirectSchedule {
   status: string
 }
 
+export interface PaymentProviderConfig {
+  provider: 'mock' | 'toss-test'
+  testMode: boolean
+  clientKey?: string
+}
+
+export interface TossPaymentPreparation {
+  paymentId: number
+  transactionId: number
+  clientKey: string
+  customerKey: string
+  orderId: string
+  orderName: string
+  amount: number
+  currency: 'KRW'
+  successUrl: string
+  failUrl: string
+  expiresAt: string
+}
+
+export interface PaymentResult {
+  id: number
+  transactionId: number
+  provider: string
+  providerPaymentId?: string
+  amount: number
+  status: string
+  paidAt?: string
+}
+
 export interface ApiErrorBody {
   code?: string
   message?: string

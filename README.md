@@ -1,6 +1,6 @@
 # 다시마켓 (Tiny Second-hand Shopping Platform)
 
-상품 등록부터 검색, 1:1·공개 채팅, 구매 요청, Mock 결제, 배송·직거래, 구매 확정, 후기, 신고와 관리자 처리까지 한 저장소에서 실행하는 한국어 중고거래 플랫폼입니다. 외부 자격증명 없이 전체 핵심 흐름을 확인할 수 있고, 결제·메일·본인 인증은 교체 가능한 Provider 인터페이스로 분리했습니다.
+상품 등록부터 검색, 1:1·공개 채팅, 구매 요청, Mock/토스페이먼츠 테스트 결제, 배송·직거래, 구매 확정, 후기, 신고와 관리자 처리까지 한 저장소에서 실행하는 한국어 중고거래 플랫폼입니다. 외부 자격증명 없이 Mock으로 전체 핵심 흐름을 확인할 수 있고, 결제·메일·본인 인증은 교체 가능한 Provider 인터페이스로 분리했습니다.
 
 ## 주요 기능
 
@@ -8,7 +8,7 @@
 - 상품 CRUD, JPEG/PNG 검증·썸네일·MinIO/로컬 저장, 검색·필터·거리·정렬·찜
 - 상품별 1:1 채팅과 전체/지역/카테고리 공개 채팅(STOMP WebSocket)
 - 구매 요청, 판매자 수락/거절, 비관적 잠금, 상태 전이 이력, 중복 수락 방지
-- 서버 금액 검증, Idempotency Key, 서명·중복 검증 Webhook, 환불 이력
+- 서버 금액 검증, Idempotency Key, Mock/토스 테스트 Provider, Webhook 재검증, 전액 환불 이력
 - 암호화된 배송지, 송장, 직거래 일정, 구매 확정, 상호 후기와 평점
 - 신고·분쟁·알림, 위험 점수, 금지 키워드, 관리자 제재·감사 로그·통계
 - 규칙 기반 추천·가격 범위, Mock 본인 인증, 개발용 Mailbox
@@ -43,6 +43,29 @@ Copy-Item .env.example .env
 
 개발 기본값으로도 실행됩니다. `docker-compose.yml`은 로컬 검증 전용이며 기본 프로필은 `docker,dev`입니다. 운영에서는 `SPRING_PROFILES_ACTIVE=prod`와 계약된 Provider를 지정하고 DB/Redis/MinIO 비밀번호, `APP_ENCRYPTION_KEY`, `APP_PAYMENT_WEBHOOK_SECRET`을 32자 이상의 무작위 값으로 바꾸며 `APP_COOKIE_SECURE=true`와 HTTPS를 사용하십시오. Mock 결제·Mock 본인인증·Console 메일, 기본 비밀값 또는 개발 시드가 남아 있으면 `prod` 프로필은 기동을 거부합니다. `.env`는 커밋하지 않습니다.
 
+## 결제 방식
+
+기본 개발 환경은 실제 외부 API를 호출하지 않는 Mock 결제를 사용합니다.
+
+```dotenv
+APP_PAYMENT_PROVIDER=mock
+```
+
+토스페이먼츠 개발자센터에서 발급한 **TEST 키**가 있으면 실제 돈이 청구되지 않는 SDK v2 테스트 결제창을 사용할 수 있습니다. [토스페이먼츠 개발자센터 API 키](https://developers.tosspayments.com/my/api-keys)에서 같은 상점의 테스트 클라이언트 키(`test_ck_`)와 테스트 시크릿 키(`test_sk_`)를 확인하고, 저장소에 커밋되지 않는 `.env`에만 입력하십시오.
+
+```dotenv
+APP_PAYMENT_PROVIDER=toss-test
+TOSS_CLIENT_KEY=test_ck_...
+TOSS_SECRET_KEY=test_sk_...
+TOSS_API_BASE_URL=https://api.tosspayments.com
+TOSS_SUCCESS_URL=http://localhost/payment/toss/success
+TOSS_FAIL_URL=http://localhost/payment/toss/fail
+```
+
+Client Key는 브라우저 SDK 초기화에만 쓰이고, Secret Key는 백엔드 승인·조회·취소 호출에만 사용됩니다. 백엔드는 `live_*` 키를 항상 거부하며 `prod` 프로필에서는 `mock`과 `toss-test`를 모두 거부합니다. Secret Key는 API 응답, 프론트엔드 이미지·번들, 로그에 포함하지 않습니다.
+
+토스 테스트 모드의 거래 순서는 `판매자 수락 → 배송 거래라면 구매자 배송지 등록 → 서버 결제 준비 → 테스트 결제창 인증 → 성공 Callback → 서버 승인 및 금액 재검증 → PAID → 송장/직거래`입니다. 화면 안내대로 실제 카드정보나 개인정보는 입력하지 마십시오.
+
 ## 실행 방법
 
 ### 전체 Docker 실행
@@ -50,6 +73,8 @@ Copy-Item .env.example .env
 ```powershell
 docker compose up --build
 ```
+
+Mock 모드는 추가 키 없이 위 명령을 사용합니다. 토스 테스트 모드는 `.env`에 위 테스트 키를 넣고 `APP_PAYMENT_PROVIDER=toss-test`로 바꾼 뒤 같은 명령으로 이미지를 다시 빌드합니다. Vite Client Key는 빌드 시 전달되므로 Provider나 키를 바꾼 뒤에는 프론트 이미지를 다시 빌드해야 합니다.
 
 백그라운드는 `docker compose up --build -d`, 종료는 `docker compose down`입니다. 데이터 볼륨까지 지우려면 데이터 손실을 이해한 경우에만 `docker compose down -v`를 사용하십시오.
 
@@ -89,6 +114,16 @@ npm run e2e -- --project=chromium
 
 백엔드 통합 테스트는 Testcontainers로 PostgreSQL과 Redis를 기동하므로 Docker가 필요합니다. 자세한 범위는 [테스트 문서](docs/testing.md)를 참고하십시오.
 
+토스 자동 테스트는 JDK HTTP Stub만 호출하며 실제 토스 API를 호출하지 않습니다. 실제 TEST 키가 있을 때의 수동 검증 절차는 다음과 같습니다.
+
+1. 판매자와 구매자를 서로 다른 브라우저 프로필로 로그인합니다.
+2. 상품 등록, 구매 요청, 판매자 수락을 진행합니다.
+3. 배송 거래는 구매자가 배송지를 먼저 등록합니다.
+4. `토스 TEST 결제`를 눌러 테스트 결제창 인증을 진행합니다.
+5. 성공 Redirect에서 서버 승인 완료와 거래 `PAID` 상태를 확인합니다.
+6. 토스페이먼츠 개발자센터의 테스트 결제내역에서 주문을 확인합니다.
+7. 기존 거래 취소·환불 절차로 전액 테스트 취소를 확인합니다.
+
 ## 개발 계정
 
 | 역할 | 이메일 또는 로그인 ID | 비밀번호 |
@@ -121,7 +156,8 @@ npm run e2e -- --project=chromium
 
 ## 알려진 제한사항
 
-- 외부 PG, SMTP, 본인 인증 업체는 자격증명이 없어 Mock/Console 구현이 기본입니다. 인터페이스와 환경변수 경계는 제공하지만 실제 업체별 Adapter는 공식 계약·샌드박스 키에 맞춰 추가해야 합니다.
+- 결제는 Mock과 토스페이먼츠 TEST 전용입니다. 실제 금액 결제, 라이브 키, 부분 환불, 정산, 에스크로와 운영 PG 계약은 지원하지 않습니다.
+- 토스 일반 결제 Webhook DTO·허용 이벤트·전송 ID 중복 방지·결제 조회 재검증은 구현했지만, 공개 운영 URL 등록과 실운영 Webhook 수신은 범위 밖입니다.
 - 거리 검색은 PostGIS 없이 위·경도 bounding box 근사값을 사용합니다.
 - WebSocket 브로커는 단일 인스턴스용 Spring simple broker입니다. 다중 인스턴스 운영은 외부 STOMP broker 또는 Redis fan-out으로 교체해야 합니다.
 - 개발 시드 이미지는 외부 Unsplash URL을 사용합니다. 직접 업로드한 파일은 MinIO/로컬 저장소를 사용합니다.
@@ -139,3 +175,4 @@ npm run e2e -- --project=chromium
 - [거래 상태](docs/transaction-state.md)
 - [테스트](docs/testing.md)
 - [운영](docs/operations.md)
+- [토스페이먼츠 TEST 결제 구현 보고서](docs/toss-test-payment-report.md)

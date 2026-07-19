@@ -23,7 +23,7 @@
 | `/api/chat/**` | 1:1 방·메시지·STOMP | 참여자 |
 | `/api/public-chat/**` | 공개 채널·메시지 | 회원 |
 | `/api/transactions/**` | 구매 요청과 상태 전이 | 거래 당사자 |
-| `/api/payments/**` | Mock 결제·환불·Webhook | 구매자/당사자/Webhook |
+| `/api/payments/**` | Mock/토스 TEST 준비·승인·조회·전액 환불·Webhook | 구매자/당사자/Webhook |
 | `/api/deliveries/**` | 배송지·송장·직거래 | 거래 당사자 |
 | `/api/reviews/**` | 후기·평점 | 공개 조회/완료 거래 당사자 |
 | `/api/reports/**`, `/api/disputes/**` | 신고·분쟁 | 회원·당사자 |
@@ -46,6 +46,8 @@
 
 ## 결제 Webhook
 
+토스 테스트 결제 API는 `POST /api/payments/toss/prepare`, `POST /api/payments/toss/confirm`, `POST /api/payments/toss/fail`, `GET /api/payments/{paymentId}`입니다. 준비 API의 금액·주문번호·고객 키만 SDK v2 요청에 사용하며, 성공 Callback 값은 서버 저장 금액과 거래 구매자를 다시 검증한 뒤에만 승인합니다.
+
 Mock Webhook은 `POST /api/payments/webhooks/mock`이며 본문은 아래와 같습니다.
 
 ```json
@@ -60,3 +62,5 @@ Mock Webhook은 `POST /api/payments/webhooks/mock`이며 본문은 아래와 같
 ```
 
 `X-Payment-Signature`는 `providerEventId:paymentId:providerPaymentId:transactionId:amount:eventType` 문자열을 `APP_PAYMENT_WEBHOOK_SECRET`로 HMAC-SHA256한 소문자 hex 값입니다. 이벤트 ID와 payload hash를 함께 검증하고, 결제의 Provider ID·거래 ID·서버 금액·허용 상태 전이가 일치할 때만 Mock 결제 상태를 갱신합니다.
+
+토스 일반 결제 Webhook은 `POST /api/payments/webhooks/toss`이며 `PAYMENT_STATUS_CHANGED`만 허용합니다. 공식 일반 결제 Webhook에는 서명이 없으므로 Mock HMAC을 적용하지 않습니다. `tosspayments-webhook-transmission-id`로 중복을 막고, 본문의 `paymentKey`로 토스 조회 API를 다시 호출해 주문번호·금액·상태가 모두 일치할 때만 내부 상태를 반영합니다.

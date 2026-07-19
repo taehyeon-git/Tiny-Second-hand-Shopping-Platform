@@ -1032,6 +1032,20 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .report-evidence { display: flex; gap: .5rem; margin: .75rem 0; }
 .report-evidence img { width: 5rem; height: 5rem; border-radius: .5rem; object-fit: cover; border: 1px solid var(--line); }
 
+.payment-provider-label { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin: .9rem 0 0; padding: .7rem .8rem; border-radius: 10px; background: #f3f7f5; color: #365d50; font-size: .84rem; font-weight: 700; }
+.payment-provider-label span { padding: .18rem .45rem; border-radius: 999px; background: #fff0c9; color: #8a5b00; font-size: .7rem; }
+.payment-provider-box > p:last-child { margin: .45rem .2rem 0; color: #825515; font-size: .77rem; line-height: 1.5; }
+.payment-result-page { min-height: 62vh; display: grid; place-items: center; }
+.payment-result-card { width: min(100%, 560px); padding: clamp(2rem, 5vw, 3.5rem); border: 1px solid var(--line); border-radius: 24px; background: #fff; box-shadow: 0 18px 55px rgba(27, 56, 47, .1); text-align: center; }
+.payment-result-card h1 { margin: .5rem 0 .8rem; }
+.payment-result-card > p:not(.eyebrow) { color: var(--muted); line-height: 1.7; }
+.payment-result-card code { display: inline-block; margin-top: .7rem; padding: .35rem .65rem; border-radius: 7px; background: #f4f4f1; color: #5b5d57; }
+.result-icon { width: 52px; height: 52px; }
+.result-icon.processing { color: #94711b; }
+.result-icon.success { color: var(--green); }
+.result-icon.failed { color: var(--danger); }
+.payment-result-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .7rem; margin: 1.6rem 0 1rem; }
+
 @media (max-width: 720px) {
   .profile-settings-grid { grid-template-columns: 1fr; }
 }

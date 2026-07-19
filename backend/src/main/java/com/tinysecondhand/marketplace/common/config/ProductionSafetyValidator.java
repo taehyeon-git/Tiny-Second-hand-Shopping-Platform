@@ -38,7 +38,10 @@ public class ProductionSafetyValidator {
 
     @PostConstruct
     void validate() {
-        requireNonDevelopmentProvider("payment", paymentProvider, "mock");
+        String normalizedPayment = normalize(paymentProvider);
+        if (normalizedPayment.equals("mock") || normalizedPayment.equals("toss-test")) {
+            throw unsafe("운영 환경에서는 Mock/Toss TEST 결제 Provider를 사용할 수 없습니다.");
+        }
         requireNonDevelopmentProvider("identity", identityProvider, "mock");
         String normalizedMail = normalize(mailProvider);
         if (normalizedMail.equals("mock") || normalizedMail.equals("console")) {

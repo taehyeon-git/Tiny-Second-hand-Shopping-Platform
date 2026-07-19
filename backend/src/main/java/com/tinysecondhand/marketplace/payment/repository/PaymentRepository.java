@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByIdempotencyKey(String idempotencyKey);
+    Optional<Payment> findByProviderOrderId(String providerOrderId);
     Optional<Payment> findFirstByTransactionIdAndStatusInOrderByCreatedAtDesc(
             Long transactionId, Collection<PaymentStatus> statuses);
     Optional<Payment> findFirstByTransactionIdAndStatusOrderByCreatedAtDesc(
@@ -19,5 +20,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payment p where p.id = :id")
     Optional<Payment> findByIdForUpdate(@Param("id") Long id);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Payment p where p.providerOrderId = :providerOrderId")
+    Optional<Payment> findByProviderOrderIdForUpdate(
+            @Param("providerOrderId") String providerOrderId);
     long countByStatus(PaymentStatus status);
 }

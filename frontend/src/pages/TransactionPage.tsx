@@ -18,8 +18,9 @@ import { Loading } from '../components/Loading'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, ensureCsrf, errorMessage } from '../lib/api'
 import { dateTime, statusLabel, tradeLabel, won } from '../lib/format'
+import { requestTossPayment } from '../lib/tossPayments'
 import { useAuth } from '../store/auth'
-import type { Delivery, DirectSchedule, Trade } from '../types'
+import type { Delivery, DirectSchedule, PaymentProviderConfig, TossPaymentPreparation, Trade } from '../types'
 
 type Action = 'address' | 'ship' | 'schedule' | 'review' | 'cancel' | 'dispute' | null
 
@@ -29,6 +30,11 @@ export function TransactionPage() {
   const queryClient = useQueryClient()
   const [action, setAction] = useState<Action>(null)
   const [notice, setNotice] = useState('')
+  const paymentConfig = useQuery({
+    queryKey: ['payment-provider-config'],
+    queryFn: () => api.get<PaymentProviderConfig>('/payments/config').then((r) => r.data),
+    staleTime: 60_000,
+  })
   const trade = useQuery({
     queryKey: ['transaction', transactionId],
     queryFn: () => api.get<Trade>(`/transactions/${transactionId}`).then((r) => r.data),
@@ -80,14 +86,30 @@ export function TransactionPage() {
         throw new Error('배송지를 먼저 등록한 후 결제해 주세요.')
       }
       await ensureCsrf()
+      if (paymentConfig.data?.provider === 'toss-test') {
+        const response = await api.post<TossPaymentPreparation>('/payments/toss/prepare', {
+          transactionId: Number(transactionId),
+        })
+        await requestTossPayment(response.data)
+        return 'toss-test' as const
+      }
+      if (paymentConfig.data?.provider !== 'mock') {
+        throw new Error('결제 Provider 설정을 확인하지 못했습니다.')
+      }
       const key = `pay-${transactionId}-${crypto.randomUUID()}`
-      return api.post(
+      await api.post(
         `/payments/transactions/${transactionId}`,
         { amount: trade.data?.agreedPrice },
         { headers: { 'Idempotency-Key': key } },
       )
+      return 'mock' as const
     },
-    onSuccess: () => { setNotice('Mock 결제가 안전하게 승인되었습니다.'); refresh() },
+    onSuccess: (providerName) => {
+      setNotice(providerName === 'mock'
+        ? 'Mock 결제가 안전하게 승인되었습니다.'
+        : '토스페이먼츠 결제창 인증 결과를 기다리고 있습니다.')
+      if (providerName === 'mock') refresh()
+    },
     onError: (error) => setNotice(errorMessage(error)),
   })
 
@@ -138,9 +160,10 @@ export function TransactionPage() {
         : <button key="address" className="button secondary" disabled={delivery.isLoading} onClick={() => setAction('address')}><MapPin /> 배송지 등록</button>)
     }
     const addressRequired = item.tradeMethod === 'SHIPPING' && !delivery.data
-    buttons.push(<button key="pay" className="button primary" disabled={pay.isPending || delivery.isLoading || addressRequired} onClick={() => {
-      if (window.confirm(`${won(item.agreedPrice)}을 Mock 결제로 승인할까요?`)) pay.mutate()
-    }} title={addressRequired ? '배송지를 먼저 등록해 주세요.' : undefined}><CircleDollarSign /> {pay.isPending ? '승인 중…' : '안전 결제'}</button>)
+    const tossTest = paymentConfig.data?.provider === 'toss-test'
+    buttons.push(<button key="pay" className="button primary" disabled={pay.isPending || paymentConfig.isLoading || paymentConfig.isError || delivery.isLoading || addressRequired} onClick={() => {
+      if (tossTest || window.confirm(`${won(item.agreedPrice)}을 Mock 결제로 승인할까요?`)) pay.mutate()
+    }} title={addressRequired ? '배송지를 먼저 등록해 주세요.' : paymentConfig.isError ? '결제 설정을 불러오지 못했습니다.' : undefined}><CircleDollarSign /> {pay.isPending ? '결제창 여는 중…' : tossTest ? '토스 TEST 결제' : 'Mock 안전 결제'}</button>)
   }
   if (seller && item.status === 'PAID' && item.tradeMethod === 'SHIPPING') {
     buttons.push(<button key="ship" className="button primary" onClick={() => setAction('ship')}><Truck /> 송장 등록·발송</button>)
@@ -223,6 +246,15 @@ export function TransactionPage() {
             </div>
           )}
           <div className="transaction-actions">{buttons}</div>
+          {buyer && item.status === 'PAYMENT_PENDING' && paymentConfig.data && (
+            <div className="payment-provider-box">
+              <p className="payment-provider-label">
+                현재 결제: {paymentConfig.data.provider === 'toss-test' ? '토스페이먼츠 테스트 결제' : 'Mock 결제'}
+                <span>TEST</span>
+              </p>
+              {paymentConfig.data.provider === 'toss-test' && <p>실제 금액이 청구되지 않습니다. 실제 카드정보나 개인정보를 입력하지 마세요.</p>}
+            </div>
+          )}
           <p className="safe-payment-note"><ShieldAlert /> 결제수단의 카드번호와 CVC는 다시마켓에 저장되지 않습니다.</p>
         </aside>
       </div>

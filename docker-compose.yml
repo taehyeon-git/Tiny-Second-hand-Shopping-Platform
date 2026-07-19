@@ -83,6 +83,12 @@ services:
       APP_STORAGE_PROVIDER: ${APP_STORAGE_PROVIDER:-minio}
       APP_PAYMENT_PROVIDER: ${APP_PAYMENT_PROVIDER:-mock}
       APP_PAYMENT_WEBHOOK_SECRET: ${APP_PAYMENT_WEBHOOK_SECRET:-local-payment-webhook-secret-change-me}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost}
+      TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:-}
+      TOSS_SECRET_KEY: ${TOSS_SECRET_KEY:-}
+      TOSS_API_BASE_URL: ${TOSS_API_BASE_URL:-https://api.tosspayments.com}
+      TOSS_SUCCESS_URL: ${TOSS_SUCCESS_URL:-http://localhost/payment/toss/success}
+      TOSS_FAIL_URL: ${TOSS_FAIL_URL:-http://localhost/payment/toss/fail}
       APP_IDENTITY_PROVIDER: ${APP_IDENTITY_PROVIDER:-mock}
       APP_MAIL_PROVIDER: ${APP_MAIL_PROVIDER:-console}
       APP_RESET_BASE_URL: ${APP_RESET_BASE_URL:-http://localhost/reset-password}
@@ -108,6 +114,7 @@ services:
       args:
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
         VITE_WS_BASE_URL: ${VITE_WS_BASE_URL:-/ws}
+        VITE_TOSS_CLIENT_KEY: ${TOSS_CLIENT_KEY:-}
     depends_on:
       backend:
         condition: service_healthy

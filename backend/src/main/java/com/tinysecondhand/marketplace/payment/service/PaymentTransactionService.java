@@ -15,6 +15,7 @@ import com.tinysecondhand.marketplace.trade.dto.TradeDtos;
 import com.tinysecondhand.marketplace.trade.entity.TradeStatus;
 import com.tinysecondhand.marketplace.trade.entity.TradeTransaction;
 import com.tinysecondhand.marketplace.trade.service.TradeService;
+import java.time.Instant;
 import java.util.EnumSet;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,6 +70,9 @@ public class PaymentTransactionService {
         if (transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
             throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
         }
+        if (transaction.getProduct().getSaleStatus() != SaleStatus.RESERVED) {
+            throw new BusinessException(ErrorCode.INVALID_STATE, "예약된 상품만 결제할 수 있습니다.");
+        }
         if (payments.findFirstByTransactionIdAndStatusInOrderByCreatedAtDesc(
                         transactionId, ACTIVE_PAYMENT_STATUSES).isPresent()) {
             throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
@@ -84,6 +88,230 @@ public class PaymentTransactionService {
         Payment payment = payments.saveAndFlush(
                 new Payment(transaction, providerName, idempotencyKey, amount));
         return PaymentPreparation.created(payment.getId(), transactionId, amount);
+    }
+
+    @Transactional
+    public BrowserPaymentPreparation prepareBrowserPayment(
+            Long transactionId,
+            Long buyerId,
+            String providerName,
+            String providerOrderId,
+            String idempotencyKey,
+            Instant expiresAt) {
+        TradeTransaction transaction = trades.requireLocked(transactionId);
+        if (!transaction.getBuyer().getId().equals(buyerId)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        if (transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
+            throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
+        }
+        if (transaction.getProduct().getSaleStatus() != SaleStatus.RESERVED) {
+            throw new BusinessException(ErrorCode.INVALID_STATE, "예약된 상품만 결제할 수 있습니다.");
+        }
+        if (transaction.getTradeMethod() == TradeMethod.SHIPPING
+                && !deliveries.existsByTransactionId(transactionId)) {
+            throw new BusinessException(ErrorCode.INVALID_STATE, "배송지를 먼저 등록한 후 결제해 주세요.");
+        }
+
+        var active = payments.findFirstByTransactionIdAndStatusInOrderByCreatedAtDesc(
+                transactionId, ACTIVE_PAYMENT_STATUSES);
+        if (active.isPresent()) {
+            Payment payment = active.get();
+            if (!providerName.equals(payment.getProvider())) {
+                throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
+            }
+            if (payment.getStatus() == PaymentStatus.READY
+                    && payment.getExpiresAt() != null
+                    && !payment.getExpiresAt().isAfter(Instant.now())) {
+                payment.markFailed("Payment authentication expired");
+                payments.flush();
+            } else if (payment.getStatus() == PaymentStatus.READY) {
+                return browserPreparation(payment, transaction.getProduct().getTitle());
+            } else {
+                throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
+            }
+        }
+
+        Payment payment = payments.saveAndFlush(new Payment(
+                transaction,
+                providerName,
+                idempotencyKey,
+                transaction.getAgreedPrice(),
+                providerOrderId,
+                "KRW",
+                expiresAt));
+        return browserPreparation(payment, transaction.getProduct().getTitle());
+    }
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public BrowserConfirmationPreparation beginBrowserConfirmation(
+            String providerOrderId,
+            String providerPaymentId,
+            long clientAmount,
+            Long buyerId,
+            String providerName) {
+        Payment payment = payments.findByProviderOrderIdForUpdate(providerOrderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        TradeTransaction transaction = trades.requireLocked(payment.getTransaction().getId());
+        if (!transaction.getBuyer().getId().equals(buyerId)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        if (!providerName.equals(payment.getProvider())) {
+            throw new BusinessException(ErrorCode.INVALID_STATE, "현재 결제 Provider와 주문이 일치하지 않습니다.");
+        }
+        if (payment.getAmount() != clientAmount) {
+            throw new BusinessException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+        }
+        if (payment.getAmount() != transaction.getAgreedPrice()) {
+            throw new BusinessException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+        }
+        if (payment.getStatus() == PaymentStatus.PAID) {
+            if (!providerPaymentId.equals(payment.getProviderPaymentId())) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST, "결제 키가 저장된 승인 결과와 일치하지 않습니다.");
+            }
+            return BrowserConfirmationPreparation.existing(map(payment));
+        }
+        if (transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
+            throw new BusinessException(ErrorCode.INVALID_STATE);
+        }
+        if (payment.getStatus() == PaymentStatus.READY) {
+            if (payment.getExpiresAt() != null && !payment.getExpiresAt().isAfter(Instant.now())) {
+                payment.markFailed("Payment authentication expired");
+                throw new BusinessException(ErrorCode.INVALID_STATE, "결제 인증 시간이 만료되었습니다.");
+            }
+            payment.markInProgress(providerPaymentId);
+        } else if (payment.getStatus() == PaymentStatus.IN_PROGRESS) {
+            if (!providerPaymentId.equals(payment.getProviderPaymentId())) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST, "동일 주문에 다른 결제 키를 사용할 수 없습니다.");
+            }
+        } else {
+            throw new BusinessException(ErrorCode.INVALID_STATE);
+        }
+        return BrowserConfirmationPreparation.created(
+                payment.getId(),
+                transaction.getId(),
+                payment.getProviderPaymentId(),
+                payment.getProviderOrderId(),
+                payment.getAmount(),
+                payment.getIdempotencyKey() + "-confirm");
+    }
+
+    @Transactional
+    public void markBrowserAuthenticationFailed(
+            String providerOrderId,
+            Long buyerId,
+            String failureCode) {
+        Payment payment = payments.findByProviderOrderIdForUpdate(providerOrderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!payment.getTransaction().getBuyer().getId().equals(buyerId)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        if (payment.getStatus() == PaymentStatus.READY) {
+            payment.markFailed("Toss authentication failed: " + failureCode);
+            return;
+        }
+        if (payment.getStatus() != PaymentStatus.FAILED) {
+            throw new BusinessException(ErrorCode.INVALID_STATE);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public PaymentSnapshot visiblePayment(Long paymentId, Long actorId, boolean admin) {
+        Payment payment = payments.findById(paymentId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!admin && !payment.getTransaction().isParty(actorId)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        return new PaymentSnapshot(
+                payment.getId(),
+                payment.getTransaction().getId(),
+                payment.getProvider(),
+                payment.getProviderPaymentId(),
+                payment.getProviderOrderId(),
+                payment.getAmount(),
+                payment.getCurrency(),
+                payment.getStatus(),
+                payment.getPaidAt(),
+                payment.getExpiresAt());
+    }
+
+    @Transactional(readOnly = true)
+    public PaymentSnapshot paymentByProviderOrderId(String providerOrderId) {
+        Payment payment = payments.findByProviderOrderId(providerOrderId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        return new PaymentSnapshot(
+                payment.getId(),
+                payment.getTransaction().getId(),
+                payment.getProvider(),
+                payment.getProviderPaymentId(),
+                payment.getProviderOrderId(),
+                payment.getAmount(),
+                payment.getCurrency(),
+                payment.getStatus(),
+                payment.getPaidAt(),
+                payment.getExpiresAt());
+    }
+
+    @Transactional
+    public void applyTossWebhookStatus(
+            Long paymentId,
+            String providerPaymentId,
+            String providerOrderId,
+            long amount,
+            String remoteStatus) {
+        Payment payment = requireLockedPayment(paymentId);
+        TradeTransaction transaction = trades.requireLocked(payment.getTransaction().getId());
+        if (!"TOSS_TEST".equals(payment.getProvider())
+                || !providerPaymentId.equals(payment.getProviderPaymentId())
+                || !providerOrderId.equals(payment.getProviderOrderId())) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST, "토스 결제 식별자가 일치하지 않습니다.");
+        }
+        if (payment.getAmount() != amount) {
+            throw new BusinessException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+        }
+        switch (remoteStatus) {
+            case "PAID" -> {
+                if (payment.getStatus() == PaymentStatus.PAID) {
+                    return;
+                }
+                if ((payment.getStatus() != PaymentStatus.READY
+                        && payment.getStatus() != PaymentStatus.IN_PROGRESS)
+                        || transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
+                    throw new BusinessException(ErrorCode.INVALID_STATE);
+                }
+                payment.markPaid(providerPaymentId);
+                trades.transition(transaction, TradeStatus.PAID, transaction.getBuyer(), "토스 결제 상태 재검증 완료");
+                sendPaymentNotifications(transaction);
+            }
+            case "FAILED" -> {
+                if (payment.getStatus() == PaymentStatus.FAILED) {
+                    return;
+                }
+                if (payment.getStatus() != PaymentStatus.READY
+                        && payment.getStatus() != PaymentStatus.IN_PROGRESS) {
+                    throw new BusinessException(ErrorCode.INVALID_STATE);
+                }
+                payment.markFailed("Toss payment expired or aborted");
+            }
+            case "CANCELLED" -> {
+                if (payment.getStatus() == PaymentStatus.CANCELLED
+                        || payment.getStatus() == PaymentStatus.REFUNDED) {
+                    return;
+                }
+                if (payment.getStatus() != PaymentStatus.READY
+                        && payment.getStatus() != PaymentStatus.IN_PROGRESS) {
+                    throw new BusinessException(ErrorCode.INVALID_STATE);
+                }
+                payment.markCancelled();
+                if (transaction.getStatus() == TradeStatus.PAYMENT_PENDING) {
+                    trades.transition(transaction, TradeStatus.CANCELLED, null, "토스 결제 취소 상태 재검증 완료");
+                    if (transaction.getProduct().getSaleStatus() == SaleStatus.RESERVED) {
+                        transaction.getProduct().changeSaleStatus(SaleStatus.ON_SALE);
+                    }
+                }
+            }
+            default -> throw new BusinessException(ErrorCode.INVALID_REQUEST, "지원하지 않는 토스 결제 상태입니다.");
+        }
     }
 
     @Transactional
@@ -140,7 +368,7 @@ public class PaymentTransactionService {
         }
         return new RefundPreparation(
                 payment.getId(), transactionId, actorId,
-                payment.getProviderPaymentId(), payment.getAmount(), reason);
+                payment.getProviderPaymentId(), payment.getProviderOrderId(), payment.getAmount(), reason);
     }
 
     @Transactional
@@ -163,6 +391,12 @@ public class PaymentTransactionService {
                 "환불이 완료되었습니다.",
                 preparation.reason(),
                 "/transactions/" + transaction.getId());
+        notifications.send(
+                transaction.getSeller().getId(),
+                "REFUND_COMPLETED",
+                "거래의 환불이 완료되었습니다.",
+                preparation.reason(),
+                "/transactions/" + transaction.getId());
         if (transaction.getProduct().getSaleStatus() == SaleStatus.RESERVED) {
             transaction.getProduct().changeSaleStatus(SaleStatus.ON_SALE);
         }
@@ -181,7 +415,7 @@ public class PaymentTransactionService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         return new CancellationPreparation(
                 payment.getId(), transactionId, actorId,
-                payment.getProviderPaymentId(), reason);
+                payment.getProviderPaymentId(), payment.getProviderOrderId(), reason);
     }
 
     @Transactional
@@ -288,6 +522,17 @@ public class PaymentTransactionService {
                 payment.getPaidAt());
     }
 
+    private BrowserPaymentPreparation browserPreparation(Payment payment, String orderName) {
+        return new BrowserPaymentPreparation(
+                payment.getId(),
+                payment.getTransaction().getId(),
+                payment.getProviderOrderId(),
+                orderName,
+                payment.getAmount(),
+                payment.getCurrency(),
+                payment.getExpiresAt());
+    }
+
     public record PaymentPreparation(
             boolean existing,
             Long paymentId,
@@ -308,6 +553,7 @@ public class PaymentTransactionService {
             Long transactionId,
             Long actorId,
             String providerPaymentId,
+            String providerOrderId,
             long amount,
             String reason) {}
 
@@ -316,5 +562,67 @@ public class PaymentTransactionService {
             Long transactionId,
             Long actorId,
             String providerPaymentId,
+            String providerOrderId,
             String reason) {}
+
+    public record BrowserPaymentPreparation(
+            Long paymentId,
+            Long transactionId,
+            String providerOrderId,
+            String orderName,
+            long amount,
+            String currency,
+            Instant expiresAt) {}
+
+    public record BrowserConfirmationPreparation(
+            boolean existing,
+            Long paymentId,
+            Long transactionId,
+            String providerPaymentId,
+            String providerOrderId,
+            long amount,
+            String idempotencyKey,
+            TradeDtos.PaymentResponse response) {
+        static BrowserConfirmationPreparation existing(TradeDtos.PaymentResponse response) {
+            return new BrowserConfirmationPreparation(
+                    true,
+                    response.id(),
+                    response.transactionId(),
+                    response.providerPaymentId(),
+                    null,
+                    response.amount(),
+                    null,
+                    response);
+        }
+
+        static BrowserConfirmationPreparation created(
+                Long paymentId,
+                Long transactionId,
+                String providerPaymentId,
+                String providerOrderId,
+                long amount,
+                String idempotencyKey) {
+            return new BrowserConfirmationPreparation(
+                    false,
+                    paymentId,
+                    transactionId,
+                    providerPaymentId,
+                    providerOrderId,
+                    amount,
+                    idempotencyKey,
+                    null);
+        }
+    }
+
+    public record PaymentSnapshot(
+            Long id,
+            Long transactionId,
+            String provider,
+            String providerPaymentId,
+            String providerOrderId,
+            long amount,
+            String currency,
+            PaymentStatus status,
+            Instant paidAt,
+            Instant expiresAt) {}
 }

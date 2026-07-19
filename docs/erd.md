@@ -75,10 +75,14 @@ erDiagram
   PAYMENTS {
     bigint id PK
     bigint transaction_id FK
+    varchar provider
     varchar provider_payment_id
+    varchar provider_order_id UK
     varchar idempotency_key UK
     bigint amount
+    varchar currency
     varchar status
+    timestamptz expires_at
   }
   REPORTS {
     bigint id PK
@@ -95,6 +99,6 @@ erDiagram
 
 - 이메일·로그인 ID·닉네임, 찜, 채팅방 조합, 리뷰, Webhook 이벤트 ID, 사용자당 유효 재설정 토큰과 신고자/대상 조합은 고유 제약으로 중복을 차단합니다.
 - 활성 거래는 상품당 하나만 존재하도록 부분 고유 인덱스를 사용합니다.
-- 거래당 READY/IN_PROGRESS/PAID 결제는 하나만 허용하고 결제당 전액 환불도 하나만 허용합니다. 상태 문자열은 V4 CHECK 제약으로 애플리케이션 상태 집합과 맞춥니다.
+- 거래당 READY/IN_PROGRESS/PAID 결제는 하나만 허용하고 Provider 주문번호와 `(provider, paymentKey)`도 고유합니다. 결제당 전액 환불은 하나만 허용하며 상태 문자열은 V4 CHECK 제약으로 애플리케이션 상태 집합과 맞춥니다.
 - 거래 상태 변경은 별도 history 행으로 남고 결제/환불/Webhook은 각각 독립 이력을 보존합니다.
 - 주요 목록 필드는 상태·시간·가격·지역·대상 기준 인덱스를 사용합니다.

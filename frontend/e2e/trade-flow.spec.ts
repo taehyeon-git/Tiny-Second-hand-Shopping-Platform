@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import { login } from './helpers'
 
 test('full shipping trade from listing to mutual reviews', async ({ browser }) => {
+  test.setTimeout(120_000)
   const productTitle = `E2E 안전 거래 스피커 ${Date.now()}`
   const sellerContext = await browser.newContext()
   const seller = await sellerContext.newPage()

@@ -39,6 +39,7 @@ class PaymentWebhookServiceTest {
         when(events.findByProviderEventId(request.providerEventId())).thenReturn(Optional.empty());
         when(payments.findById(42L)).thenReturn(Optional.of(payment));
         when(payment.getId()).thenReturn(42L);
+        when(payment.getProvider()).thenReturn("MOCK");
         when(payment.getProviderPaymentId()).thenReturn("provider_42");
         when(payment.getAmount()).thenReturn(50_000L);
         com.tinysecondhand.marketplace.trade.entity.TradeTransaction trade =
@@ -87,6 +88,7 @@ class PaymentWebhookServiceTest {
                 "evt_mismatch_001", 42L, "provider_wrong", 7L, 51_000L, "PAYMENT_CONFIRMED");
         when(events.findByProviderEventId(request.providerEventId())).thenReturn(Optional.empty());
         when(payments.findById(42L)).thenReturn(Optional.of(payment));
+        when(payment.getProvider()).thenReturn("MOCK");
         when(payment.getProviderPaymentId()).thenReturn("provider_42");
 
         assertThatThrownBy(() -> service.receive(

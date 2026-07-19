@@ -58,7 +58,8 @@ public class PaymentWebhookService {
 
         Payment payment = payments.findById(request.paymentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        if (!Objects.equals(payment.getProviderPaymentId(), request.providerPaymentId())
+        if (!"MOCK".equals(payment.getProvider())
+                || !Objects.equals(payment.getProviderPaymentId(), request.providerPaymentId())
                 || !payment.getTransaction().getId().equals(request.transactionId())) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "결제 식별자가 일치하지 않습니다.");
         }

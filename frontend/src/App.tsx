@@ -13,6 +13,7 @@ import { ProductFormPage } from './pages/ProductFormPage'
 import { ProductsPage } from './pages/ProductsPage'
 import { PublicChatPage } from './pages/PublicChatPage'
 import { TransactionPage } from './pages/TransactionPage'
+import { TossPaymentFailPage, TossPaymentSuccessPage } from './pages/TossPaymentResultPage'
 import { UserProfilePage } from './pages/UserProfilePage'
 
 const guard = (node: React.ReactNode) => <RequireAuth>{node}</RequireAuth>
@@ -51,6 +52,8 @@ export function App() {
         <Route path="public-chat" element={guard(<PublicChatPage />)} />
         <Route path="public-chat/:channelId" element={guard(<PublicChatPage />)} />
         <Route path="transactions/:transactionId" element={guard(<TransactionPage />)} />
+        <Route path="payment/toss/success" element={guard(<TossPaymentSuccessPage />)} />
+        <Route path="payment/toss/fail" element={guard(<TossPaymentFailPage />)} />
 
         <Route
           path="admin/*"

@@ -33,4 +33,19 @@ class ProductionSafetyValidatorTest {
 
         assertThatCode(validator::validate).doesNotThrowAnyException();
     }
+
+    @Test
+    void rejectsTossTestProviderInProduction() {
+        ProductionSafetyValidator validator = new ProductionSafetyValidator(
+                "toss-test",
+                "contracted-identity",
+                "smtp",
+                "0123456789abcdef0123456789abcdef",
+                "abcdef0123456789abcdef0123456789",
+                false);
+
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Toss TEST");
+    }
 }

@@ -14,7 +14,7 @@ flowchart LR
   B --> PP["PaymentProvider"]
   B --> EP["EmailService"]
   B --> IP["IdentityVerificationProvider"]
-  PP --> PM["Mock / 외부 PG Adapter"]
+  PP --> PM["Mock / Toss TEST Adapter"]
   EP --> EM["Console Mailbox / SMTP"]
   IP --> IM["Mock / 외부 인증 Adapter"]
 ```

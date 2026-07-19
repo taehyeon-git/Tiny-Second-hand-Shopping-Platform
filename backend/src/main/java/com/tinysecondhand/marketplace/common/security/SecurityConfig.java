@@ -91,8 +91,11 @@ public class SecurityConfig {
                 .headers(headers -> headers
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; img-src 'self' data: https:; "
-                                        + "connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; "
-                                        + "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"))
+                                        + "connect-src 'self' ws: wss: https://*.tosspayments.com; "
+                                        + "style-src 'self' 'unsafe-inline'; "
+                                        + "script-src 'self' https://js.tosspayments.com; "
+                                        + "frame-src https://*.tosspayments.com; frame-ancestors 'none'; "
+                                        + "base-uri 'self'; form-action 'self' https://*.tosspayments.com"))
                         .frameOptions(frame -> frame.deny())
                         .referrerPolicy(referrer -> referrer.policy(
                                 org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy

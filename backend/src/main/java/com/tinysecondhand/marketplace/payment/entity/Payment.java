@@ -29,14 +29,20 @@ public class Payment extends BaseEntity {
     @Column(nullable = false, length = 30)
     private String provider;
 
-    @Column(name = "provider_payment_id", length = 120)
+    @Column(name = "provider_payment_id", length = 200)
     private String providerPaymentId;
+
+    @Column(name = "provider_order_id", unique = true, length = 64)
+    private String providerOrderId;
 
     @Column(name = "idempotency_key", nullable = false, unique = true, length = 100)
     private String idempotencyKey;
 
     @Column(nullable = false)
     private long amount;
+
+    @Column(nullable = false, length = 3)
+    private String currency = "KRW";
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 30)
@@ -48,13 +54,30 @@ public class Payment extends BaseEntity {
     @Column(name = "paid_at")
     private Instant paidAt;
 
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
     protected Payment() {}
 
     public Payment(TradeTransaction transaction, String provider, String idempotencyKey, long amount) {
+        this(transaction, provider, idempotencyKey, amount, null, "KRW", null);
+    }
+
+    public Payment(
+            TradeTransaction transaction,
+            String provider,
+            String idempotencyKey,
+            long amount,
+            String providerOrderId,
+            String currency,
+            Instant expiresAt) {
         this.transaction = transaction;
         this.provider = provider;
         this.idempotencyKey = idempotencyKey;
         this.amount = amount;
+        this.providerOrderId = providerOrderId;
+        this.currency = currency;
+        this.expiresAt = expiresAt;
         this.status = PaymentStatus.READY;
     }
 
@@ -89,9 +112,12 @@ public class Payment extends BaseEntity {
     public TradeTransaction getTransaction() { return transaction; }
     public String getProvider() { return provider; }
     public String getProviderPaymentId() { return providerPaymentId; }
+    public String getProviderOrderId() { return providerOrderId; }
     public String getIdempotencyKey() { return idempotencyKey; }
     public long getAmount() { return amount; }
+    public String getCurrency() { return currency; }
     public PaymentStatus getStatus() { return status; }
     public String getFailureReason() { return failureReason; }
     public Instant getPaidAt() { return paidAt; }
+    public Instant getExpiresAt() { return expiresAt; }
 }

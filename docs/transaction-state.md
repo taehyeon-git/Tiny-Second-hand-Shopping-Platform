@@ -43,17 +43,22 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
   actor B as 구매자
+  participant SDK as Toss SDK v2
   participant API as PaymentService
-  participant T as TradeService
   participant P as PaymentProvider
   participant D as PostgreSQL
-  B->>API: 거래 ID, Idempotency-Key, 표시 금액
-  API->>D: 짧은 트랜잭션으로 키 귀속·거래 잠금·서버 금액 검사 후 READY 저장
-  API->>P: createPayment / confirmPayment
-  P-->>API: providerPaymentId, PAID
+  B->>API: 거래 ID로 결제 준비
+  API->>D: 거래/구매자/배송지 잠금 검증, 서버 금액과 고유 orderId로 READY 저장
+  API-->>B: orderId, customerKey, 서버 금액, Callback URL
+  B->>SDK: TEST Client Key로 requestPayment
+  SDK-->>B: successUrl(paymentKey, orderId, amount)
+  B->>API: 세션·CSRF 포함 승인 요청
+  API->>D: orderId 잠금, 구매자·거래·저장 금액 재검증, IN_PROGRESS
+  API->>P: confirmPayment(paymentKey, orderId, amount, Idempotency-Key)
+  P-->>API: paymentKey, orderId, totalAmount, DONE
   API->>D: 별도 짧은 트랜잭션으로 결제 PAID + 거래 PAID + 이력 저장
   API-->>B: 결제 DTO
-  Note over P,API: Provider 호출 중 DB 잠금을 유지하지 않으며 실패 상태는 독립 트랜잭션에 보존
+  Note over P,API: Mock은 기존 즉시 승인 경로를 유지하고, 토스 API 호출 중 DB 잠금은 유지하지 않음
 ```
 
 ## 수락 동시성 정책
