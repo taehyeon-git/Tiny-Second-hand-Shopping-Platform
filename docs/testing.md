@@ -18,11 +18,11 @@ npm run e2e -- --project=chromium
 
 ## 백엔드 범위
 
-- 단위: 비밀번호 정책, 상품 가격·상태, 거래 상태 그래프, 규칙 기반 사기 위험 점수
-- 통합: 가입·로그인, 상품·검색·이미지, 채팅, 구매 요청·수락, 배송지 없는 택배 결제 차단, Mock 결제, 배송/직거래, 구매 확정, 후기, 신고·관리자 처리
+- 단위: 비밀번호 정책, 운영 설정 차단, 프록시 IP·Redis 장애 Rate Limit, 이미지 확장자/MIME/signature/크기와 실패 정리, 거래 상태 그래프, 결제·Webhook 검증
+- 통합: 가입·로그인, V4 Flyway 제약, 상품·검색·이미지, 채팅, 구매 요청·수락, 배송지 등록·수정과 역할별 필드, Mock 결제, 배송/직거래, 구매 확정, 후기, 신고·관리자 처리
 - 세션: 같은 쿠키 영역에서 로그인 계정이 교체되어도 이전 화면의 사용자로 채팅·거래 변경을 실행하지 않음
 - 보안: 인증/CSRF/RBAC/객체 권한, SQL Injection 형태 입력, XSS, 파일 시그니처, 금액 조작, 배송지 접근
-- 동시성: 동일 상품 요청 동시 수락과 Idempotency Key 중복 결제
+- 동시성: 동일 상품 요청 동시 수락과 동일 Idempotency Key의 동시 결제가 하나의 결과로 수렴
 
 `CoreFlowIntegrationTest`와 `ConcurrencyIntegrationTest`는 Testcontainers의 PostgreSQL 16과 Redis 7에서 실행되어 H2와 실제 DB의 차이를 피합니다.
 
@@ -31,6 +31,7 @@ npm run e2e -- --project=chromium
 - ProductCard 상태·가격 렌더링
 - 인증 및 관리자 라우트 가드
 - 날짜·금액·상태 표시 유틸리티
+- 구매/판매 거래 역할 필터
 - Playwright 일반 거래, 신고 처리, 접근 통제, 세션 계정 충돌, 채팅 화면 하단 레이아웃 시나리오
 
 ## E2E 시나리오

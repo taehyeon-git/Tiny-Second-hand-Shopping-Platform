@@ -47,19 +47,27 @@ public class DeliveryService {
             throw new BusinessException(ErrorCode.ACCESS_DENIED);
         }
         if (transaction.getTradeMethod() != TradeMethod.SHIPPING
-                || (transaction.getStatus() != TradeStatus.PAYMENT_PENDING
-                    && transaction.getStatus() != TradeStatus.PAID)) {
+                || transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
             throw new BusinessException(ErrorCode.INVALID_STATE);
         }
-        Delivery delivery = deliveries.findByTransactionId(transactionId).orElseGet(() ->
-                deliveries.save(new Delivery(
+        Delivery delivery = deliveries.findByTransactionId(transactionId).orElse(null);
+        if (delivery == null) {
+            delivery = deliveries.save(new Delivery(
                         transaction,
                         request.recipientName(),
                         encryption.encrypt(request.phone()),
                         request.postalCode(),
                         encryption.encrypt(request.address()),
-                        encryption.encrypt(request.detailAddress()))));
-        return map(delivery);
+                        encryption.encrypt(request.detailAddress())));
+        } else {
+            delivery.changeAddress(
+                    request.recipientName(),
+                    encryption.encrypt(request.phone()),
+                    request.postalCode(),
+                    encryption.encrypt(request.address()),
+                    encryption.encrypt(request.detailAddress()));
+        }
+        return map(delivery, buyerId, transaction);
     }
 
     @Transactional
@@ -84,7 +92,7 @@ public class DeliveryService {
                 "상품이 발송되었습니다.",
                 request.courier() + " " + request.trackingNumber(),
                 "/transactions/" + transaction.getId());
-        return map(delivery);
+        return map(delivery, sellerId, transaction);
     }
 
     @Transactional
@@ -97,14 +105,14 @@ public class DeliveryService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         delivery.delivered();
         trades.transition(transaction, TradeStatus.DELIVERED, transaction.getBuyer(), "배송 수령 확인");
-        return map(delivery);
+        return map(delivery, buyerId, transaction);
     }
 
     @Transactional(readOnly = true)
     public TradeDtos.DeliveryResponse detail(Long transactionId, Long actorId) {
-        TradeTransaction transaction = trades.requireLockedParty(transactionId, actorId);
+        TradeTransaction transaction = trades.requirePartyTransaction(transactionId, actorId);
         return deliveries.findByTransactionId(transaction.getId())
-                .map(this::map)
+                .map(delivery -> map(delivery, actorId, transaction))
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
     }
 
@@ -120,7 +128,7 @@ public class DeliveryService {
                 trades.requireUser(actorId),
                 encryption.encrypt(request.location()),
                 request.meetingAt()));
-        return map(schedule);
+        return map(schedule, true);
     }
 
     @Transactional
@@ -128,7 +136,9 @@ public class DeliveryService {
         DirectTradeSchedule schedule = schedules.findById(scheduleId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         TradeTransaction transaction = trades.requireLockedParty(schedule.getTransaction().getId(), actorId);
-        if (schedule.getProposer().getId().equals(actorId)) {
+        if (schedule.getProposer().getId().equals(actorId)
+                || transaction.getStatus() != TradeStatus.PAID
+                || !"PROPOSED".equals(schedule.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         schedule.accept();
@@ -139,7 +149,21 @@ public class DeliveryService {
                 "직거래 일정이 확정되었습니다.",
                 "약속 시간과 장소를 확인해 주세요.",
                 "/transactions/" + transaction.getId());
-        return map(schedule);
+        return map(schedule, true);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TradeDtos.DirectScheduleResponse> schedules(Long transactionId, Long actorId) {
+        TradeTransaction transaction = trades.requirePartyTransaction(transactionId, actorId);
+        if (transaction.getTradeMethod() != TradeMethod.DIRECT) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        boolean exposeLocation = transaction.getStatus() != TradeStatus.COMPLETED
+                && transaction.getStatus() != TradeStatus.CANCELLED
+                && transaction.getStatus() != TradeStatus.REFUNDED;
+        return schedules.findAllByTransactionIdOrderByCreatedAtDesc(transactionId).stream()
+                .map(schedule -> map(schedule, exposeLocation))
+                .toList();
     }
 
     @Transactional
@@ -167,28 +191,36 @@ public class DeliveryService {
         return trades.map(transaction);
     }
 
-    private TradeDtos.DeliveryResponse map(Delivery delivery) {
+    private TradeDtos.DeliveryResponse map(
+            Delivery delivery, Long actorId, TradeTransaction transaction) {
+        boolean buyer = transaction.getBuyer().getId().equals(actorId);
+        boolean sellerMayShip = transaction.getSeller().getId().equals(actorId)
+                && transaction.getStatus() != TradeStatus.REQUESTED
+                && transaction.getStatus() != TradeStatus.ACCEPTED
+                && transaction.getStatus() != TradeStatus.PAYMENT_PENDING
+                && transaction.getStatus() != TradeStatus.REJECTED;
+        boolean exposeShippingFields = buyer || sellerMayShip;
         String phone = encryption.decrypt(delivery.getPhoneEncrypted());
         String maskedPhone = phone.replaceAll("(?<=.{3}).(?=.{4})", "*");
         return new TradeDtos.DeliveryResponse(
                 delivery.getId(),
                 delivery.getTransaction().getId(),
-                delivery.getRecipientName(),
-                maskedPhone,
-                delivery.getPostalCode(),
-                encryption.decrypt(delivery.getAddressEncrypted()),
-                encryption.decrypt(delivery.getDetailAddressEncrypted()),
+                exposeShippingFields ? delivery.getRecipientName() : null,
+                exposeShippingFields ? maskedPhone : null,
+                exposeShippingFields ? delivery.getPostalCode() : null,
+                exposeShippingFields ? encryption.decrypt(delivery.getAddressEncrypted()) : null,
+                exposeShippingFields ? encryption.decrypt(delivery.getDetailAddressEncrypted()) : null,
                 delivery.getCourier(),
                 delivery.getTrackingNumber(),
                 delivery.getStatus());
     }
 
-    private TradeDtos.DirectScheduleResponse map(DirectTradeSchedule schedule) {
+    private TradeDtos.DirectScheduleResponse map(DirectTradeSchedule schedule, boolean exposeLocation) {
         return new TradeDtos.DirectScheduleResponse(
                 schedule.getId(),
                 schedule.getTransaction().getId(),
                 schedule.getProposer().getId(),
-                encryption.decrypt(schedule.getLocationEncrypted()),
+                exposeLocation ? encryption.decrypt(schedule.getLocationEncrypted()) : null,
                 schedule.getMeetingAt(),
                 schedule.getStatus());
     }

@@ -8,30 +8,90 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Iterator;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class ImageUploadService {
     private static final long MAX_SIZE = 5L * 1024 * 1024;
+    private static final int MAX_DIMENSION = 8000;
+    private static final long MAX_PIXELS = 25_000_000L;
     private static final Set<String> TYPES = Set.of("image/jpeg", "image/png");
     private final StorageProvider storage;
+    private final PrivateStorageProvider privateStorage;
 
-    public ImageUploadService(StorageProvider storage) {
+    public ImageUploadService(StorageProvider storage, PrivateStorageProvider privateStorage) {
         this.storage = storage;
+        this.privateStorage = privateStorage;
     }
 
     public UploadedImage upload(MultipartFile file) {
-        String original = file.getOriginalFilename() == null ? "image" : file.getOriginalFilename();
+        ValidatedImage valid = validate(file);
+        String id = UUID.randomUUID().toString();
+        String key = id + "." + valid.signature().extension();
+        String thumbnailKey = id + "-thumb." + valid.signature().extension();
+        try {
+            byte[] thumbnail = thumbnail(valid.image(), valid.signature().extension());
+            storage.put(key, valid.bytes(), valid.contentType());
+            try {
+                storage.put(thumbnailKey, thumbnail, valid.contentType());
+            } catch (RuntimeException exception) {
+                storage.delete(key);
+                throw exception;
+            }
+            return new UploadedImage(
+                    key,
+                    thumbnailKey,
+                    valid.originalFilename(),
+                    valid.contentType(),
+                    valid.bytes().length,
+                    "/api/files/" + key,
+                    "/api/files/" + thumbnailKey);
+        } catch (IOException exception) {
+            throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
+        }
+    }
+
+    public UploadedImage uploadPrivate(MultipartFile file) {
+        ValidatedImage valid = validate(file);
+        String key = UUID.randomUUID() + "." + valid.signature().extension();
+        privateStorage.put(key, valid.bytes(), valid.contentType());
+        return new UploadedImage(
+                key,
+                null,
+                valid.originalFilename(),
+                valid.contentType(),
+                valid.bytes().length,
+                null,
+                null);
+    }
+
+    public void delete(String key, String thumbnailKey) {
+        storage.delete(key);
+        if (thumbnailKey != null) {
+            storage.delete(thumbnailKey);
+        }
+    }
+
+    private ValidatedImage validate(MultipartFile file) {
+        String original = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().strip();
         if (file.isEmpty() || file.getSize() > MAX_SIZE) {
             throw new BusinessException(file.getSize() > MAX_SIZE
                     ? ErrorCode.FILE_TOO_LARGE : ErrorCode.UNSUPPORTED_FILE);
         }
-        if (original.contains("/") || original.contains("\\") || original.chars().filter(ch -> ch == '.').count() > 1) {
+        if (original.contains("/") || original.contains("\\")
+                || original.chars().filter(ch -> ch == '.').count() != 1) {
+            throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
+        }
+        String extension = original.substring(original.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        if (!Set.of("jpg", "jpeg", "png").contains(extension)) {
             throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
         }
         String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase(Locale.ROOT);
@@ -41,42 +101,51 @@ public class ImageUploadService {
         try {
             byte[] bytes = file.getBytes();
             Signature signature = signature(bytes);
-            if (!signature.contentType().equals(contentType)) {
+            boolean extensionMatches = "png".equals(signature.extension())
+                    ? "png".equals(extension)
+                    : "jpg".equals(extension) || "jpeg".equals(extension);
+            if (!signature.contentType().equals(contentType) || !extensionMatches) {
                 throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
             }
+            verifyDimensionsBeforeDecode(bytes, signature);
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
-            if (image == null || image.getWidth() < 100 || image.getHeight() < 100
-                    || image.getWidth() > 10000 || image.getHeight() > 10000) {
+            if (image == null) {
                 throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
             }
-            String id = UUID.randomUUID().toString();
-            String key = id + "." + signature.extension();
-            String thumbnailKey = id + "-thumb." + signature.extension();
-            byte[] thumbnail = thumbnail(image, signature.extension());
-            storage.put(key, bytes, contentType);
-            try {
-                storage.put(thumbnailKey, thumbnail, contentType);
-            } catch (RuntimeException exception) {
-                storage.delete(key);
-                throw exception;
-            }
-            return new UploadedImage(
-                    key,
-                    thumbnailKey,
-                    original.replaceAll("[\\r\\n]", "_"),
-                    contentType,
-                    bytes.length,
-                    "/api/files/" + key,
-                    "/api/files/" + thumbnailKey);
+            return new ValidatedImage(
+                    bytes, original.replaceAll("[\\r\\n]", "_"), contentType, signature, image);
         } catch (IOException exception) {
             throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
         }
     }
 
-    public void delete(String key, String thumbnailKey) {
-        storage.delete(key);
-        if (thumbnailKey != null) {
-            storage.delete(thumbnailKey);
+    private void verifyDimensionsBeforeDecode(byte[] bytes, Signature signature) throws IOException {
+        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) {
+                throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
+            }
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                int width = reader.getWidth(0);
+                int height = reader.getHeight(0);
+                long pixels = Math.multiplyExact((long) width, height);
+                if (width < 100 || height < 100 || width > MAX_DIMENSION || height > MAX_DIMENSION
+                        || pixels > MAX_PIXELS) {
+                    throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
+                }
+                String format = reader.getFormatName().toLowerCase(Locale.ROOT);
+                if (("png".equals(signature.extension()) && !format.contains("png"))
+                        || ("jpg".equals(signature.extension())
+                        && !(format.contains("jpeg") || format.contains("jpg")))) {
+                    throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
+                }
+            } catch (ArithmeticException exception) {
+                throw new BusinessException(ErrorCode.UNSUPPORTED_FILE);
+            } finally {
+                reader.dispose();
+            }
         }
     }
 
@@ -119,6 +188,12 @@ public class ImageUploadService {
     }
 
     private record Signature(String contentType, String extension) {}
+    private record ValidatedImage(
+            byte[] bytes,
+            String originalFilename,
+            String contentType,
+            Signature signature,
+            BufferedImage image) {}
 
     public record UploadedImage(
             String key,

@@ -13,17 +13,19 @@ import {
   ShieldAlert,
   ShoppingBag,
   Sparkles,
+  Trash2,
   UserRound,
 } from 'lucide-react'
 import { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, NavLink } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { EmptyState } from '../components/EmptyState'
 import { Loading } from '../components/Loading'
 import { ProductCard } from '../components/ProductCard'
 import { StatusBadge } from '../components/StatusBadge'
 import { api, ensureCsrf, errorMessage } from '../lib/api'
 import { dateTime, won } from '../lib/format'
+import { filterTradesByRole, type TransactionRole } from '../lib/tradeFilters'
 import { useAuth } from '../store/auth'
 import type { Page, ProductSummary, Trade } from '../types'
 
@@ -50,9 +52,14 @@ const sectionTitles: Record<Section, [string, string]> = {
   settings: ['알림 설정', '받고 싶은 알림만 선택하세요.'],
 }
 
-export function DashboardPage({ section }: { section: Section }) {
+export function DashboardPage({ section, transactionRole = 'all' }: { section: Section; transactionRole?: TransactionRole }) {
   const user = useAuth((state) => state.user)!
-  const [title, description] = sectionTitles[section]
+  const [defaultTitle, defaultDescription] = sectionTitles[section]
+  const [title, description] = section === 'transactions' && transactionRole !== 'all'
+    ? transactionRole === 'buyer'
+      ? ['구매 내역', '구매자로 참여한 거래만 확인하세요.']
+      : ['판매 내역', '판매자로 참여한 거래만 확인하세요.']
+    : [defaultTitle, defaultDescription]
   return (
     <div className="page-container dashboard-page">
       <aside className="dashboard-sidebar">
@@ -64,7 +71,8 @@ export function DashboardPage({ section }: { section: Section }) {
           <NavLink to="/mypage"><LayoutDashboard /> 대시보드</NavLink>
           <NavLink to="/favorites"><Heart /> 찜한 물건</NavLink>
           <NavLink to="/recommendations"><Sparkles /> 맞춤 추천</NavLink>
-          <NavLink to="/transactions"><ListChecks /> 거래 내역</NavLink>
+          <NavLink to="/purchases"><ShoppingBag /> 구매 내역</NavLink>
+          <NavLink to="/sales"><Package /> 판매 내역</NavLink>
           <NavLink to="/notifications"><Bell /> 알림</NavLink>
           <NavLink to="/reports"><ShieldAlert /> 신고 내역</NavLink>
           <NavLink to="/blocks"><Ban /> 차단 사용자</NavLink>
@@ -76,7 +84,7 @@ export function DashboardPage({ section }: { section: Section }) {
         <header className="dashboard-heading"><p className="eyebrow">MY DASI</p><h1>{title}</h1><p>{description}</p></header>
         {section === 'overview' && <Overview />}
         {(section === 'favorites' || section === 'recommendations' || section === 'recent') && <ProductCollection section={section} />}
-        {section === 'transactions' && <Transactions />}
+        {section === 'transactions' && <Transactions role={transactionRole} />}
         {section === 'notifications' && <Notifications />}
         {section === 'reports' && <Reports />}
         {section === 'blocks' && <Blocks />}
@@ -231,12 +239,15 @@ function ProductCollection({ section }: { section: 'favorites' | 'recommendation
   return <div className="product-grid compact">{collection.data.map((product) => <ProductCard key={product.id} product={product} />)}</div>
 }
 
-function Transactions() {
+function Transactions({ role }: { role: TransactionRole }) {
+  const userId = useAuth((state) => state.user)!.id
   const trades = useQuery({
-    queryKey: ['transactions'],
+    queryKey: ['transactions', role],
     queryFn: () => api.get<Trade[]>('/transactions').then((r) => r.data),
+    select: (items) => filterTradesByRole(items, role, userId),
   })
   if (trades.isLoading) return <Loading />
+  if (trades.isError) return <div className="form-alert">거래 내역을 불러오지 못했습니다. <button className="text-button" onClick={() => trades.refetch()}>다시 시도</button></div>
   return <TradeList trades={trades.data ?? []} />
 }
 
@@ -266,23 +277,59 @@ interface Notification {
 
 function Notifications() {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const notifications = useQuery({
     queryKey: ['notifications'],
     queryFn: () => api.get<Page<Notification>>('/notifications').then((r) => r.data),
   })
   const readAll = useMutation({
     mutationFn: async () => { await ensureCsrf(); return api.patch('/notifications/read-all') },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      void queryClient.invalidateQueries({ queryKey: ['notifications', 'unread'] })
+    },
+  })
+  const open = useMutation({
+    mutationFn: async (item: Notification) => {
+      if (!item.read) {
+        await ensureCsrf()
+        await api.patch(`/notifications/${item.id}/read`)
+      }
+      return item
+    },
+    onSuccess: (item) => {
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      void queryClient.invalidateQueries({ queryKey: ['notifications', 'unread'] })
+      const target = item.targetUrl?.startsWith('/') && !item.targetUrl.startsWith('//')
+        ? item.targetUrl
+        : '/notifications'
+      navigate(target)
+    },
+  })
+  const remove = useMutation({
+    mutationFn: async (id: number) => {
+      await ensureCsrf()
+      await api.delete(`/notifications/${id}`)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      void queryClient.invalidateQueries({ queryKey: ['notifications', 'unread'] })
+    },
   })
   if (notifications.isLoading) return <Loading />
+  if (notifications.isError) return <div className="form-alert">알림을 불러오지 못했습니다. <button className="text-button" onClick={() => notifications.refetch()}>다시 시도</button></div>
   return (
     <div className="notification-wrap">
       <div className="list-toolbar"><p>최근 알림 {notifications.data?.totalElements ?? 0}개</p><button className="text-button" onClick={() => readAll.mutate()}>모두 읽음</button></div>
       {notifications.data?.content.length ? <div className="notification-list">{notifications.data.content.map((item) => (
-        <Link className={item.read ? 'read' : ''} key={item.id} to={item.targetUrl || '/notifications'}>
-          <span><Bell /></span><div><strong>{item.title}</strong><p>{item.body}</p><small>{dateTime(item.createdAt)}</small></div>{!item.read && <i />}
-        </Link>
+        <article className={item.read ? 'read' : ''} key={item.id}>
+          <button className="notification-open" onClick={() => open.mutate(item)} disabled={open.isPending}>
+            <span><Bell /></span><div><strong>{item.title}</strong><p>{item.body}</p><small>{dateTime(item.createdAt)}</small></div>{!item.read && <i />}
+          </button>
+          <button className="notification-delete" aria-label="알림 삭제" onClick={() => remove.mutate(item.id)} disabled={remove.isPending}><Trash2 /></button>
+        </article>
       ))}</div> : <EmptyState icon={Bell} title="새 알림이 없어요" description="거래나 채팅에 변화가 생기면 바로 알려드릴게요." />}
+      {(open.isError || remove.isError || readAll.isError) && <p className="field-error">알림 처리에 실패했습니다. 다시 시도해 주세요.</p>}
     </div>
   )
 }

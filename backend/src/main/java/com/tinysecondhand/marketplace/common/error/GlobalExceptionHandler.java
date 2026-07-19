@@ -11,6 +11,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -46,6 +53,35 @@ public class GlobalExceptionHandler {
         ErrorCode code = ErrorCode.DUPLICATE_RESOURCE;
         return ResponseEntity.status(code.status()).body(response(
                 code.status(), code.name(), code.defaultMessage(), List.of(), request));
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ApiErrorResponse> handleNotFound(
+            Exception exception, HttpServletRequest request) {
+        ErrorCode code = ErrorCode.RESOURCE_NOT_FOUND;
+        return ResponseEntity.status(code.status()).body(response(
+                code.status(), code.name(), code.defaultMessage(), List.of(), request));
+    }
+
+    @ExceptionHandler({
+            HttpMessageNotReadableException.class,
+            MissingRequestHeaderException.class,
+            MissingServletRequestParameterException.class,
+            MethodArgumentTypeMismatchException.class
+    })
+    public ResponseEntity<ApiErrorResponse> handleMalformed(
+            Exception exception, HttpServletRequest request) {
+        ErrorCode code = ErrorCode.INVALID_REQUEST;
+        return ResponseEntity.badRequest().body(response(
+                code.status(), code.name(), code.defaultMessage(), List.of(), request));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMethodNotAllowed(
+            HttpRequestMethodNotSupportedException exception, HttpServletRequest request) {
+        HttpStatus status = HttpStatus.METHOD_NOT_ALLOWED;
+        return ResponseEntity.status(status).body(response(
+                status, "METHOD_NOT_ALLOWED", "지원하지 않는 HTTP 메서드입니다.", List.of(), request));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

@@ -10,6 +10,7 @@ import com.tinysecondhand.marketplace.user.repository.UserBlockRepository;
 import com.tinysecondhand.marketplace.user.repository.UserProfileRepository;
 import com.tinysecondhand.marketplace.user.repository.UserRepository;
 import com.tinysecondhand.marketplace.storage.ImageUploadService;
+import com.tinysecondhand.marketplace.common.security.UserSessionService;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,16 +22,19 @@ public class UserService {
     private final UserProfileRepository profiles;
     private final UserBlockRepository blocks;
     private final ImageUploadService uploads;
+    private final UserSessionService sessions;
 
     public UserService(
             UserRepository users,
             UserProfileRepository profiles,
             UserBlockRepository blocks,
-            ImageUploadService uploads) {
+            ImageUploadService uploads,
+            UserSessionService sessions) {
         this.users = users;
         this.profiles = profiles;
         this.blocks = blocks;
         this.uploads = uploads;
+        this.sessions = sessions;
     }
 
     @Transactional(readOnly = true)
@@ -101,7 +105,10 @@ public class UserService {
 
     @Transactional
     public void withdraw(Long userId) {
-        requireUser(userId).withdraw();
+        User user = requireUser(userId);
+        String principalName = user.getLoginId();
+        user.withdraw();
+        sessions.revokeAllAfterCommit(principalName);
     }
 
     public boolean isBlockedEitherWay(Long first, Long second) {

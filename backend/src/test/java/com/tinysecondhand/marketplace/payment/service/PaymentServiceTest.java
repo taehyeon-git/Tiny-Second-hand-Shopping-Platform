@@ -2,8 +2,8 @@ package com.tinysecondhand.marketplace.payment.service;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.tinysecondhand.marketplace.common.error.BusinessException;
@@ -32,8 +32,9 @@ class PaymentServiceTest {
         NotificationService notifications = mock(NotificationService.class);
         RefundRepository refunds = mock(RefundRepository.class);
         DeliveryRepository deliveries = mock(DeliveryRepository.class);
-        PaymentService service = new PaymentService(
-                payments, provider, trades, limits, notifications, refunds, deliveries);
+        PaymentTransactionService paymentTransactions = new PaymentTransactionService(
+                payments, trades, notifications, refunds, deliveries);
+        PaymentService service = new PaymentService(paymentTransactions, provider, limits);
 
         TradeTransaction transaction = mock(TradeTransaction.class);
         User buyer = mock(User.class);
@@ -43,6 +44,9 @@ class PaymentServiceTest {
         when(transaction.getBuyer()).thenReturn(buyer);
         when(buyer.getId()).thenReturn(7L);
         when(transaction.getStatus()).thenReturn(TradeStatus.PAYMENT_PENDING);
+        when(payments.findFirstByTransactionIdAndStatusInOrderByCreatedAtDesc(
+                org.mockito.ArgumentMatchers.eq(42L), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(Optional.empty());
         when(transaction.getTradeMethod()).thenReturn(TradeMethod.SHIPPING);
         when(deliveries.existsByTransactionId(42L)).thenReturn(false);
 
@@ -58,6 +62,29 @@ class PaymentServiceTest {
                 });
 
         verify(deliveries).existsByTransactionId(42L);
-        verifyNoInteractions(provider);
+        verify(provider, never()).createPayment(
+                org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void persistsFailedStatusWhenProviderDeclines() {
+        PaymentTransactionService transactions = mock(PaymentTransactionService.class);
+        PaymentProvider provider = mock(PaymentProvider.class);
+        RateLimitService limits = mock(RateLimitService.class);
+        PaymentService service = new PaymentService(transactions, provider, limits);
+        when(provider.name()).thenReturn("MOCK");
+        when(transactions.prepare(42L, 7L, "payment-provider-fail-0001", 50_000L, "MOCK"))
+                .thenReturn(new PaymentTransactionService.PaymentPreparation(
+                        false, 91L, 42L, 50_000L, null));
+        when(provider.createPayment(42L, 50_000L, "payment-provider-fail-0001"))
+                .thenReturn(new PaymentProvider.PaymentResult(false, null, "FAILED", "declined"));
+
+        assertThatThrownBy(() -> service.pay(
+                42L, 7L, "payment-provider-fail-0001", 50_000L))
+                .isInstanceOf(BusinessException.class);
+
+        verify(transactions).markFailed(91L, "declined");
     }
 }

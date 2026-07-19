@@ -1,8 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowLeft, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { api, ensureCsrf, errorMessage } from '../lib/api'
 import { useAuth } from '../store/auth'
@@ -163,7 +163,7 @@ function ForgotForm() {
   return (
     <form className="auth-form" onSubmit={submit}>
       <div className="auth-title"><p className="eyebrow">RECOVERY</p><h2>비밀번호 찾기</h2><p>가입한 이메일로 일회용 재설정 안내를 보내드려요.</p></div>
-      {sent ? <div className="success-panel"><Mail /><h3>안내를 확인해 주세요</h3><p>계정이 존재하면 재설정 안내가 Mock 메일함에 저장됩니다.</p>{devToken && <Link className="button primary" to={`/reset-password?token=${encodeURIComponent(devToken)}`}>개발용 재설정 링크 열기</Link>}<Link className="button secondary" to="/login">로그인으로</Link></div> : (
+      {sent ? <div className="success-panel"><Mail /><h3>안내를 확인해 주세요</h3><p>계정이 존재하면 재설정 안내가 Mock 메일함에 저장됩니다.</p>{devToken && <a className="button primary" href={`/reset-password#token=${encodeURIComponent(devToken)}`}>개발용 재설정 링크 열기</a>}<Link className="button secondary" to="/login">로그인으로</Link></div> : (
         <>
           {error && <div className="form-alert">{error}</div>}
           <label>이메일<input type="email" name="email" required placeholder="you@example.com" /></label>
@@ -175,16 +175,20 @@ function ForgotForm() {
 }
 
 function ResetForm() {
-  const [params] = useSearchParams()
+  const location = useLocation()
+  const [linkToken] = useState(() => new URLSearchParams(location.hash.slice(1)).get('token') || '')
   const navigate = useNavigate()
   const [error, setError] = useState('')
+  useEffect(() => {
+    if (linkToken) window.history.replaceState(null, '', `${location.pathname}${location.search}`)
+  }, [linkToken, location.pathname, location.search])
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     try {
       await ensureCsrf()
       await api.post('/auth/password/reset/confirm', {
-        token: params.get('token') || form.get('token'),
+        token: linkToken || form.get('token'),
         newPassword: form.get('newPassword'),
       })
       navigate('/login')
@@ -196,7 +200,7 @@ function ResetForm() {
     <form className="auth-form" onSubmit={submit}>
       <div className="auth-title"><p className="eyebrow">NEW PASSWORD</p><h2>새 비밀번호 설정</h2></div>
       {error && <div className="form-alert">{error}</div>}
-      {!params.get('token') && <label>재설정 토큰<input name="token" required /></label>}
+      {!linkToken && <label>재설정 토큰<input name="token" required /></label>}
       <label>새 비밀번호<input type="password" name="newPassword" required minLength={10} /></label>
       <button className="button primary wide large">비밀번호 변경</button>
     </form>

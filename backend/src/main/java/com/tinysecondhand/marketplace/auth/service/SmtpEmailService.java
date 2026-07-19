@@ -5,7 +5,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
-import org.springframework.web.util.UriComponentsBuilder;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 @Service
 @ConditionalOnProperty(name = "app.mail.provider", havingValue = "smtp")
@@ -22,10 +23,8 @@ public class SmtpEmailService implements EmailService {
 
     @Override
     public void sendPasswordReset(String recipient, String resetToken) {
-        String link = UriComponentsBuilder.fromUriString(resetBaseUrl)
-                .queryParam("token", resetToken)
-                .build()
-                .toUriString();
+        String link = resetBaseUrl + "#token="
+                + URLEncoder.encode(resetToken, StandardCharsets.UTF_8);
         SimpleMailMessage message = new SimpleMailMessage();
         message.setTo(recipient);
         message.setSubject("[다시마켓] 비밀번호 재설정");

@@ -159,6 +159,14 @@ public class TradeService {
         return transaction;
     }
 
+    @Transactional(readOnly = true)
+    public TradeTransaction requirePartyTransaction(Long transactionId, Long actorId) {
+        TradeTransaction transaction = transactions.findById(transactionId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        requireParty(transaction, actorId);
+        return transaction;
+    }
+
     @Transactional
     public void transition(
             TradeTransaction transaction, TradeStatus target, User actor, String reason) {

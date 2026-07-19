@@ -19,7 +19,7 @@ import { StatusBadge } from '../components/StatusBadge'
 import { api, ensureCsrf, errorMessage } from '../lib/api'
 import { dateTime, statusLabel, tradeLabel, won } from '../lib/format'
 import { useAuth } from '../store/auth'
-import type { Delivery, Trade } from '../types'
+import type { Delivery, DirectSchedule, Trade } from '../types'
 
 type Action = 'address' | 'ship' | 'schedule' | 'review' | 'cancel' | 'dispute' | null
 
@@ -46,10 +46,17 @@ export function TransactionPage() {
     enabled: Boolean(trade.data && trade.data.tradeMethod === 'SHIPPING'),
     retry: false,
   })
+  const schedules = useQuery({
+    queryKey: ['direct-schedules', transactionId],
+    queryFn: () => api.get<DirectSchedule[]>(`/deliveries/transactions/${transactionId}/direct-schedules`).then((r) => r.data),
+    enabled: Boolean(trade.data && trade.data.tradeMethod === 'DIRECT'),
+    retry: false,
+  })
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['transaction', transactionId] })
     void queryClient.invalidateQueries({ queryKey: ['transactions'] })
     void queryClient.invalidateQueries({ queryKey: ['delivery', transactionId] })
+    void queryClient.invalidateQueries({ queryKey: ['direct-schedules', transactionId] })
   }
 
   const simpleAction = useMutation({
@@ -127,7 +134,7 @@ export function TransactionPage() {
   if (buyer && item.status === 'PAYMENT_PENDING') {
     if (item.tradeMethod === 'SHIPPING') {
       buttons.push(delivery.data
-        ? <button key="address-complete" className="button secondary" disabled><Check /> 배송지 등록 완료</button>
+        ? <button key="address-edit" className="button secondary" onClick={() => setAction('address')}><MapPin /> 배송지 수정</button>
         : <button key="address" className="button secondary" disabled={delivery.isLoading} onClick={() => setAction('address')}><MapPin /> 배송지 등록</button>)
     }
     const addressRequired = item.tradeMethod === 'SHIPPING' && !delivery.data
@@ -189,14 +196,30 @@ export function TransactionPage() {
           {item.tradeMethod === 'SHIPPING' && (
             <div className={delivery.data ? 'delivery-summary ready' : 'delivery-summary'}>
               <strong>{delivery.data ? '배송지 등록 완료' : '배송지 등록 필요'}</strong>
-              {delivery.data ? (
+              {delivery.data?.address ? (
                 <p>
                   {delivery.data.recipientName} · {delivery.data.maskedPhone}<br />
                   ({delivery.data.postalCode}) {delivery.data.address} {delivery.data.detailAddress || ''}
                 </p>
+              ) : delivery.data && seller ? (
+                <p>결제 완료 후 발송에 필요한 배송 정보가 표시됩니다.</p>
               ) : (
                 <p>구매자가 배송지를 등록해야 결제를 진행할 수 있습니다.</p>
               )}
+            </div>
+          )}
+          {item.tradeMethod === 'DIRECT' && (
+            <div className={schedules.data?.length ? 'delivery-summary ready' : 'delivery-summary'}>
+              <strong>직거래 일정</strong>
+              {schedules.isLoading ? <p>일정을 불러오는 중입니다.</p> : schedules.isError ? <p className="field-error">일정을 불러오지 못했습니다.</p> : schedules.data?.length ? schedules.data.map((schedule) => (
+                <div key={schedule.id} className="direct-schedule-item">
+                  <p>{dateTime(schedule.meetingAt)}<br />{schedule.location || '거래 완료로 장소가 숨겨졌습니다.'}</p>
+                  <StatusBadge status={schedule.status} />
+                  {schedule.status === 'PROPOSED' && schedule.proposerId !== user.id && item.status === 'PAID' && (
+                    <button className="button secondary small" onClick={() => simpleAction.mutate({ endpoint: `/deliveries/direct-schedules/${schedule.id}/accept` })}>일정 수락</button>
+                  )}
+                </div>
+              )) : <p>아직 제안된 일정이 없습니다.</p>}
             </div>
           )}
           <div className="transaction-actions">{buttons}</div>
@@ -209,11 +232,11 @@ export function TransactionPage() {
           <form className="modal" onSubmit={submitModal} onMouseDown={(e) => e.stopPropagation()}>
             <div className="modal-title"><h2>{modalTitle(action)}</h2><button type="button" onClick={() => setAction(null)}>×</button></div>
             {action === 'address' && <>
-              <label>받는 분<input name="recipientName" maxLength={100} required /></label>
-              <label>연락처<input name="phone" pattern="[0-9+ -]{8,20}" required /></label>
-              <label>우편번호<input name="postalCode" pattern="[0-9-]{5,10}" required /></label>
-              <label>주소<input name="address" maxLength={300} required /></label>
-              <label>상세 주소<input name="detailAddress" maxLength={200} /></label>
+              <label>받는 분<input name="recipientName" defaultValue={delivery.data?.recipientName} maxLength={100} required /></label>
+              <label>연락처<input name="phone" pattern="[0-9+ -]{8,20}" required placeholder="수정 시 다시 입력해 주세요." /></label>
+              <label>우편번호<input name="postalCode" defaultValue={delivery.data?.postalCode} pattern="[0-9-]{5,10}" required /></label>
+              <label>주소<input name="address" defaultValue={delivery.data?.address} maxLength={300} required /></label>
+              <label>상세 주소<input name="detailAddress" defaultValue={delivery.data?.detailAddress} maxLength={200} /></label>
             </>}
             {action === 'ship' && <>
               <label>택배사<input name="courier" maxLength={80} required placeholder="예: 우체국택배" /></label>

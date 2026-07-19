@@ -1,6 +1,9 @@
 package com.tinysecondhand.marketplace.report.service;
 
 import com.tinysecondhand.marketplace.audit.service.AuditService;
+import com.tinysecondhand.marketplace.chat.repository.ChatMessageRepository;
+import com.tinysecondhand.marketplace.chat.repository.PublicChatMessageRepository;
+import com.tinysecondhand.marketplace.chat.service.ChatService;
 import com.tinysecondhand.marketplace.common.error.BusinessException;
 import com.tinysecondhand.marketplace.common.error.ErrorCode;
 import com.tinysecondhand.marketplace.common.security.RateLimitService;
@@ -16,7 +19,10 @@ import com.tinysecondhand.marketplace.report.repository.DisputeRepository;
 import com.tinysecondhand.marketplace.report.repository.ReportRepository;
 import com.tinysecondhand.marketplace.report.repository.ReportAttachmentRepository;
 import com.tinysecondhand.marketplace.storage.ImageUploadService;
+import com.tinysecondhand.marketplace.storage.PrivateStorageProvider;
+import com.tinysecondhand.marketplace.storage.StorageProvider;
 import com.tinysecondhand.marketplace.review.service.ReviewService;
+import com.tinysecondhand.marketplace.review.repository.ReviewRepository;
 import com.tinysecondhand.marketplace.trade.entity.TradeStatus;
 import com.tinysecondhand.marketplace.trade.entity.TradeTransaction;
 import com.tinysecondhand.marketplace.trade.service.TradeService;
@@ -24,6 +30,7 @@ import com.tinysecondhand.marketplace.user.entity.User;
 import com.tinysecondhand.marketplace.user.repository.UserRepository;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -42,6 +49,26 @@ public class ReportService {
     private final ReportAttachmentRepository attachments;
     private final ImageUploadService uploads;
     private final PaymentService payments;
+    private final PrivateStorageProvider privateStorage;
+    private final StorageProvider publicStorage;
+    private final DisputeResolutionTransactionService disputeResolutions;
+    private final ChatMessageRepository chatMessages;
+    private final PublicChatMessageRepository publicChatMessages;
+    private final ReviewRepository reviewRepository;
+    private final ChatService chats;
+    private static final Set<String> TARGET_TYPES = Set.of(
+            "PRODUCT", "USER", "MESSAGE", "PUBLIC_MESSAGE", "REVIEW");
+    private static final Set<String> REPORT_TYPES = Set.of(
+            "FRAUD_SUSPECTED",
+            "FALSE_LISTING",
+            "PROHIBITED_ITEM",
+            "INAPPROPRIATE_IMAGE",
+            "PERSONAL_INFORMATION_EXPOSURE",
+            "NO_RESPONSE_AFTER_PAYMENT",
+            "ABUSE",
+            "HARASSMENT",
+            "SPAM",
+            "OTHER");
 
     public ReportService(
             ReportRepository reports,
@@ -55,7 +82,14 @@ public class ReportService {
             RateLimitService limits,
             ReportAttachmentRepository attachments,
             ImageUploadService uploads,
-            PaymentService payments) {
+            PaymentService payments,
+            PrivateStorageProvider privateStorage,
+            StorageProvider publicStorage,
+            DisputeResolutionTransactionService disputeResolutions,
+            ChatMessageRepository chatMessages,
+            PublicChatMessageRepository publicChatMessages,
+            ReviewRepository reviewRepository,
+            ChatService chats) {
         this.reports = reports;
         this.disputes = disputes;
         this.products = products;
@@ -68,21 +102,36 @@ public class ReportService {
         this.attachments = attachments;
         this.uploads = uploads;
         this.payments = payments;
+        this.privateStorage = privateStorage;
+        this.publicStorage = publicStorage;
+        this.disputeResolutions = disputeResolutions;
+        this.chatMessages = chatMessages;
+        this.publicChatMessages = publicChatMessages;
+        this.reviewRepository = reviewRepository;
+        this.chats = chats;
     }
 
     @Transactional
     public ReportDtos.ReportResponse create(Long reporterId, ReportDtos.ReportRequest request) {
         limits.check("report", reporterId.toString(), 10, Duration.ofHours(1));
         String targetType = request.targetType().toUpperCase();
-        validateTarget(targetType, request.targetId());
+        String reportType = request.reportType().toUpperCase();
+        validateTarget(targetType, request.targetId(), reporterId);
+        if (!REPORT_TYPES.contains(reportType)) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST, "지원하지 않는 신고 유형입니다.");
+        }
+        if (reports.existsByReporterIdAndTargetTypeAndTargetId(
+                reporterId, targetType, request.targetId())) {
+            throw new BusinessException(ErrorCode.DUPLICATE_RESOURCE, "이미 신고한 대상입니다.");
+        }
         int risk = riskScore(
-                request.reportType(),
+                reportType,
                 reports.countByTargetTypeAndTargetId(targetType, request.targetId()));
         Report report = reports.save(new Report(
                 requireUser(reporterId),
                 targetType,
                 request.targetId(),
-                request.reportType().toUpperCase(),
+                reportType,
                 request.reason().strip(),
                 risk));
         if ("PRODUCT".equals(targetType) && risk >= 80) {
@@ -115,10 +164,29 @@ public class ReportService {
         if (!"PENDING".equals(report.getStatus()) || attachments.countByReportId(reportId) >= 5) {
             throw new BusinessException(ErrorCode.INVALID_STATE, "처리 대기 신고에는 증거 이미지를 최대 5장 첨부할 수 있습니다.");
         }
-        ImageUploadService.UploadedImage stored = uploads.upload(file);
-        ReportAttachment attachment = attachments.save(new ReportAttachment(
-                report, stored.key(), stored.contentType(), stored.size()));
-        return map(attachment);
+        ImageUploadService.UploadedImage stored = uploads.uploadPrivate(file);
+        try {
+            ReportAttachment attachment = attachments.saveAndFlush(new ReportAttachment(
+                    report, stored.key(), stored.contentType(), stored.size()));
+            return map(attachment);
+        } catch (RuntimeException exception) {
+            privateStorage.delete(stored.key());
+            throw exception;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public AttachmentDownload attachment(Long attachmentId, Long viewerId, boolean administrator) {
+        ReportAttachment attachment = attachments.findById(attachmentId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!administrator && !attachment.getReport().getReporter().getId().equals(viewerId)) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        StorageProvider.StoredObject object = "PRIVATE".equals(attachment.getStorageScope())
+                ? privateStorage.get(attachment.getStorageKey())
+                : publicStorage.get(attachment.getStorageKey());
+        return new AttachmentDownload(
+                attachment.getId(), object.bytes(), attachment.getContentType(), extension(attachment.getContentType()));
     }
 
     @Transactional
@@ -164,28 +232,22 @@ public class ReportService {
         return disputes.findAllByStatusOrderByCreatedAtAsc("OPEN").stream().map(this::map).toList();
     }
 
-    @Transactional
     public ReportDtos.DisputeResponse resolveDispute(
             Long disputeId, Long adminId, ReportDtos.ResolveDisputeRequest request) {
-        Dispute dispute = disputes.findById(disputeId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        if (!"OPEN".equals(dispute.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_STATE);
+        DisputeResolutionTransactionService.Preparation preparation =
+                disputeResolutions.prepare(disputeId, adminId, request.action());
+        if (preparation.action().equals("REFUND")) {
+            payments.refund(
+                    preparation.transactionId(),
+                    preparation.refundActorId(),
+                    request.resolution());
+        } else if (preparation.action().equals("CANCEL")) {
+            payments.cancelDisputed(
+                    preparation.transactionId(),
+                    preparation.refundActorId(),
+                    request.resolution());
         }
-        User admin = requireUser(adminId);
-        if ("REFUND".equalsIgnoreCase(request.action())) {
-            payments.refund(dispute.getTransaction().getId(), dispute.getOpenedBy().getId(), request.resolution());
-        } else if (!"RESOLVE".equalsIgnoreCase(request.action())) {
-            throw new BusinessException(ErrorCode.INVALID_REQUEST);
-        }
-        dispute.resolve(admin, request.resolution());
-        audit.record(admin, "DISPUTE_" + request.action().toUpperCase(), "DISPUTE", disputeId,
-                request.resolution(), "OPEN", "RESOLVED");
-        notifications.send(dispute.getTransaction().getBuyer().getId(), "DISPUTE_RESOLVED",
-                "분쟁 처리가 완료되었습니다.", request.resolution(), "/transactions/" + dispute.getTransaction().getId());
-        notifications.send(dispute.getTransaction().getSeller().getId(), "DISPUTE_RESOLVED",
-                "분쟁 처리가 완료되었습니다.", request.resolution(), "/transactions/" + dispute.getTransaction().getId());
-        return map(dispute);
+        return disputeResolutions.complete(preparation, adminId, request.resolution());
     }
 
     private void applyAction(Report report, String action) {
@@ -207,11 +269,22 @@ public class ReportService {
         }
     }
 
-    private void validateTarget(String type, Long id) {
+    private void validateTarget(String type, Long id, Long reporterId) {
+        if (!TARGET_TYPES.contains(type) || id == null || id <= 0) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
         boolean exists = switch (type) {
             case "PRODUCT" -> products.existsById(id);
             case "USER" -> users.existsById(id);
-            case "MESSAGE", "PUBLIC_MESSAGE", "REVIEW" -> id != null && id > 0;
+            case "MESSAGE" -> chatMessages.findById(id).map(message -> {
+                chats.authorizePrivateDestination(reporterId, message.getRoom().getId());
+                return true;
+            }).orElse(false);
+            case "PUBLIC_MESSAGE" -> publicChatMessages.findById(id).map(message -> {
+                chats.authorizePublicDestination(reporterId, message.getChannel().getId());
+                return true;
+            }).orElse(false);
+            case "REVIEW" -> reviewRepository.findById(id).filter(review -> review.isVisible()).isPresent();
             default -> false;
         };
         if (!exists) {
@@ -251,7 +324,7 @@ public class ReportService {
     private ReportDtos.AttachmentResponse map(ReportAttachment attachment) {
         return new ReportDtos.AttachmentResponse(
                 attachment.getId(),
-                "/api/files/" + attachment.getStorageKey(),
+                "/api/reports/attachments/" + attachment.getId(),
                 attachment.getContentType(),
                 attachment.getSizeBytes(),
                 attachment.getCreatedAt());
@@ -267,4 +340,10 @@ public class ReportService {
                 dispute.getResolution(),
                 dispute.getCreatedAt());
     }
+
+    private String extension(String contentType) {
+        return "image/png".equals(contentType) ? "png" : "jpg";
+    }
+
+    public record AttachmentDownload(Long id, byte[] bytes, String contentType, String extension) {}
 }

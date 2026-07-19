@@ -48,14 +48,12 @@ sequenceDiagram
   participant P as PaymentProvider
   participant D as PostgreSQL
   B->>API: 거래 ID, Idempotency-Key, 표시 금액
-  API->>D: Idempotency-Key 기존 결제 조회
-  API->>T: 거래 비관적 잠금·구매자·PAYMENT_PENDING 검사
-  API->>API: 거래 agreedPrice로 금액 재계산
+  API->>D: 짧은 트랜잭션으로 키 귀속·거래 잠금·서버 금액 검사 후 READY 저장
   API->>P: createPayment / confirmPayment
   P-->>API: providerPaymentId, PAID
-  API->>D: 결제 PAID + 거래 PAID + 이력 저장
+  API->>D: 별도 짧은 트랜잭션으로 결제 PAID + 거래 PAID + 이력 저장
   API-->>B: 결제 DTO
-  Note over P,API: Webhook은 HMAC 검증 후 providerEventId로 중복 제거
+  Note over P,API: Provider 호출 중 DB 잠금을 유지하지 않으며 실패 상태는 독립 트랜잭션에 보존
 ```
 
 ## 수락 동시성 정책
@@ -66,5 +64,5 @@ sequenceDiagram
 
 - 결제 전 요청은 취소할 수 있고 상품 예약이 해제됩니다.
 - 결제 후 취소는 `CANCEL_REQUESTED → REFUND_REQUESTED → REFUNDED`를 거치며 환불 이력을 남깁니다.
-- 배송·직거래 중 문제는 `DISPUTED`로 전환하고 관리자 판단 전 임의 완료를 제한합니다.
+- 배송·직거래 중 문제는 `DISPUTED`로 전환하고 관리자 판단 전 임의 완료를 제한합니다. 관리자는 직전 상태로 재개, 완료, 결제 취소, 전액 환불 중 결과를 선택하며 거래·결제 상태와 이력을 함께 맞춥니다.
 - 관리자의 예외 변경은 사유를 요구하고 변경 전후 상태를 감사 로그에 남깁니다.

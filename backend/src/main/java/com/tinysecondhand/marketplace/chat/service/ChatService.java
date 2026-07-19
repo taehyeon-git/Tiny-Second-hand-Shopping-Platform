@@ -9,6 +9,7 @@ import com.tinysecondhand.marketplace.chat.repository.ChatMessageRepository;
 import com.tinysecondhand.marketplace.chat.repository.ChatRoomRepository;
 import com.tinysecondhand.marketplace.chat.repository.PublicChatChannelRepository;
 import com.tinysecondhand.marketplace.chat.repository.PublicChatMessageRepository;
+import com.tinysecondhand.marketplace.admin.repository.ProhibitedKeywordRepository;
 import com.tinysecondhand.marketplace.common.error.BusinessException;
 import com.tinysecondhand.marketplace.common.error.ErrorCode;
 import com.tinysecondhand.marketplace.notification.service.NotificationService;
@@ -18,8 +19,10 @@ import com.tinysecondhand.marketplace.product.repository.ProductImageRepository;
 import com.tinysecondhand.marketplace.product.repository.ProductRepository;
 import com.tinysecondhand.marketplace.user.entity.User;
 import com.tinysecondhand.marketplace.user.repository.UserRepository;
+import com.tinysecondhand.marketplace.user.repository.UserProfileRepository;
 import com.tinysecondhand.marketplace.user.service.UserService;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -41,6 +44,8 @@ public class ChatService {
     private final JdbcTemplate jdbc;
     private final NotificationService notifications;
     private final boolean publicChatEnabled;
+    private final UserProfileRepository profiles;
+    private final ProhibitedKeywordRepository prohibitedKeywords;
 
     public ChatService(
             ChatRoomRepository rooms,
@@ -53,6 +58,8 @@ public class ChatService {
             UserService userService,
             JdbcTemplate jdbc,
             NotificationService notifications,
+            UserProfileRepository profiles,
+            ProhibitedKeywordRepository prohibitedKeywords,
             @Value("${app.public-chat-enabled:true}") boolean publicChatEnabled) {
         this.rooms = rooms;
         this.messages = messages;
@@ -64,6 +71,8 @@ public class ChatService {
         this.userService = userService;
         this.jdbc = jdbc;
         this.notifications = notifications;
+        this.profiles = profiles;
+        this.prohibitedKeywords = prohibitedKeywords;
         this.publicChatEnabled = publicChatEnabled;
     }
 
@@ -145,6 +154,27 @@ public class ChatService {
     }
 
     @Transactional(readOnly = true)
+    public void authorizePrivateDestination(Long userId, Long roomId) {
+        ChatRoom room = requireMember(roomId, userId);
+        if (!room.isActive()) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+        Long other = room.getBuyer().getId().equals(userId)
+                ? room.getSeller().getId() : room.getBuyer().getId();
+        if (userService.isBlockedEitherWay(userId, other)) {
+            throw new BusinessException(ErrorCode.ACCESS_DENIED);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public void authorizePublicDestination(Long userId, Long channelId) {
+        requirePublicEnabled();
+        PublicChatChannel channel = requireChannel(channelId);
+        requirePublicMember(channelId, userId);
+        requireChannelPolicy(channel, userId);
+    }
+
+    @Transactional(readOnly = true)
     public List<ChatDtos.ChannelResponse> channels(Long userId) {
         requirePublicEnabled();
         return channels.findAll(Sort.by("id")).stream()
@@ -157,8 +187,9 @@ public class ChatService {
     @Transactional(readOnly = true)
     public Page<ChatDtos.MessageResponse> publicMessages(Long userId, Long channelId, int page, int size) {
         requirePublicEnabled();
-        requireChannel(channelId);
+        PublicChatChannel channel = requireChannel(channelId);
         requirePublicMember(channelId, userId);
+        requireChannelPolicy(channel, userId);
         return publicMessages.findAllByChannelId(
                         channelId,
                         PageRequest.of(Math.max(0, page), Math.max(1, Math.min(size, 100)),
@@ -178,11 +209,16 @@ public class ChatService {
         requirePublicEnabled();
         PublicChatChannel channel = requireChannel(channelId);
         requirePublicMember(channelId, userId);
+        requireChannelPolicy(channel, userId);
         if (channel.isLocked()) {
             throw new BusinessException(ErrorCode.INVALID_STATE, "현재 잠긴 채널입니다.");
         }
         String clean = sanitize(content, 1000)
                 .replaceAll("(?i)(https?://|kakao|telegram|오픈채팅)", "[외부 연락처 차단]");
+        for (var keyword : prohibitedKeywords.findAllByEnabledTrue()) {
+            clean = clean.replaceAll(
+                    "(?iu)" + Pattern.quote(keyword.getKeyword()), "[금지어]");
+        }
         User sender = requireUser(userId);
         PublicChatMessage saved = publicMessages.save(new PublicChatMessage(channel, sender, clean));
         return new ChatDtos.MessageResponse(
@@ -200,8 +236,9 @@ public class ChatService {
     @Transactional
     public void joinPublic(Long userId, Long channelId) {
         requirePublicEnabled();
-        requireChannel(channelId);
+        PublicChatChannel channel = requireChannel(channelId);
         requireUser(userId);
+        requireChannelPolicy(channel, userId);
         jdbc.update("""
                 insert into public_chat_members (channel_id, user_id)
                 values (?, ?)
@@ -255,6 +292,20 @@ public class ChatService {
     private PublicChatChannel requireChannel(Long id) {
         return channels.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    private void requireChannelPolicy(PublicChatChannel channel, Long userId) {
+        if (!"REGION".equals(channel.getChannelType())) {
+            return;
+        }
+        String region = profiles.findById(userId)
+                .map(profile -> profile.getRegion())
+                .orElse(null);
+        if (region == null || !region.strip().equalsIgnoreCase(channel.getName().strip())) {
+            throw new BusinessException(
+                    ErrorCode.ACCESS_DENIED,
+                    "현재 프로필의 활동 지역과 일치하는 지역 채널만 이용할 수 있습니다.");
+        }
     }
 
     private User requireUser(Long id) {

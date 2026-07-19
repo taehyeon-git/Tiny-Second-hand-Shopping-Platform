@@ -124,12 +124,22 @@ class ConcurrencyIntegrationTest {
                         "서울 마포구 테스트로 1",
                         "101호"));
         String idempotencyKey = "payment-idempotency-test-0001";
-        TradeDtos.PaymentResponse paid = payments.pay(
-                payable.getId(), payable.getBuyer().getId(), idempotencyKey, payable.getAgreedPrice());
-        TradeDtos.PaymentResponse repeated = payments.pay(
-                payable.getId(), payable.getBuyer().getId(), idempotencyKey, payable.getAgreedPrice());
-        assertThat(repeated.id()).isEqualTo(paid.id());
-        assertThat(repeated.status()).isEqualTo("PAID");
+        CountDownLatch paymentReady = new CountDownLatch(2);
+        CountDownLatch paymentStart = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var firstPayment = executor.submit(() -> pay(
+                    payable.getId(), payable.getBuyer().getId(), payable.getAgreedPrice(),
+                    idempotencyKey, paymentReady, paymentStart));
+            var secondPayment = executor.submit(() -> pay(
+                    payable.getId(), payable.getBuyer().getId(), payable.getAgreedPrice(),
+                    idempotencyKey, paymentReady, paymentStart));
+            assertThat(paymentReady.await(5, TimeUnit.SECONDS)).isTrue();
+            paymentStart.countDown();
+            TradeDtos.PaymentResponse paid = firstPayment.get(10, TimeUnit.SECONDS);
+            TradeDtos.PaymentResponse repeated = secondPayment.get(10, TimeUnit.SECONDS);
+            assertThat(repeated.id()).isEqualTo(paid.id());
+            assertThat(repeated.status()).isEqualTo("PAID");
+        }
     }
 
     private void attemptAccept(
@@ -146,6 +156,18 @@ class ConcurrencyIntegrationTest {
         } catch (Exception expectedConflict) {
             // 한 요청은 상품 잠금과 상태 검증에 의해 실패해야 합니다.
         }
+    }
+
+    private TradeDtos.PaymentResponse pay(
+            Long transactionId,
+            Long buyerId,
+            long amount,
+            String idempotencyKey,
+            CountDownLatch ready,
+            CountDownLatch start) throws Exception {
+        ready.countDown();
+        start.await(5, TimeUnit.SECONDS);
+        return payments.pay(transactionId, buyerId, idempotencyKey, amount);
     }
 
     private User user(String email, String loginId, String nickname) {

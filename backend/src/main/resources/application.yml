@@ -33,6 +33,7 @@ spring:
     timeout: 30m
     redis:
       namespace: tiny-market:session
+      repository-type: indexed
   servlet:
     multipart:
       max-file-size: 5MB
@@ -42,7 +43,7 @@ spring:
     time-zone: UTC
 
 server:
-  forward-headers-strategy: framework
+  forward-headers-strategy: none
   servlet:
     session:
       cookie:
@@ -55,7 +56,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        include: health,info,metrics
   endpoint:
     health:
       probes:
@@ -71,16 +72,20 @@ springdoc:
 app:
   cors:
     allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost,http://localhost:5173}
+  websocket:
+    allowed-origins: ${APP_WEBSOCKET_ALLOWED_ORIGINS:http://localhost,http://localhost:5173}
   public-chat-enabled: ${APP_PUBLIC_CHAT_ENABLED:true}
   storage:
     provider: ${APP_STORAGE_PROVIDER:local}
     local-root: ${APP_STORAGE_LOCAL_ROOT:./data/uploads}
+    private-local-root: ${APP_STORAGE_PRIVATE_LOCAL_ROOT:./data/private-report-attachments}
     max-images-per-product: 8
   minio:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     access-key: ${MINIO_ACCESS_KEY:tiny-market}
     secret-key: ${MINIO_SECRET_KEY:local-dev-only}
     bucket: ${MINIO_BUCKET:product-images}
+    private-bucket: ${MINIO_PRIVATE_BUCKET:report-attachments}
   payment:
     provider: ${APP_PAYMENT_PROVIDER:mock}
     webhook-secret: ${APP_PAYMENT_WEBHOOK_SECRET:local-payment-webhook-secret-change-me}
@@ -91,11 +96,15 @@ app:
     reset-base-url: ${APP_RESET_BASE_URL:http://localhost:5173/reset-password}
   rate-limit:
     enabled: true
+  proxy:
+    trusted-addresses: ${APP_TRUSTED_PROXY_ADDRESSES:127.0.0.1,::1,172.16.0.0/12}
+  seed:
+    enabled: false
   encryption-key: ${APP_ENCRYPTION_KEY:local-development-encryption-key-change-me}
 
 logging:
   pattern:
-    console: '{"time":"%d{yyyy-MM-dd''T''HH:mm:ss.SSSXXX}","level":"%p","requestId":"%X{requestId:-}","logger":"%logger{36}","message":"%replace(%msg){''[\r\n]'','' ''}''}%n'
+    console: 'time=%d{yyyy-MM-dd''T''HH:mm:ss.SSSXXX} level=%p requestId=%X{requestId:-} logger=%logger{36} message=%replace(%msg){''[\r\n]'','' ''}%n'
   level:
     org.springframework.security: INFO
     com.tinysecondhand: INFO

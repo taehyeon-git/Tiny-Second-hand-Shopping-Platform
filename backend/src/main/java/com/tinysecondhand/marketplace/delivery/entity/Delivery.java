@@ -79,6 +79,20 @@ public class Delivery extends BaseEntity {
         this.shippedAt = Instant.now();
     }
 
+    public void changeAddress(
+            String recipientName,
+            String phoneEncrypted,
+            String postalCode,
+            String addressEncrypted,
+            String detailAddressEncrypted) {
+        this.recipientName = recipientName;
+        this.phoneEncrypted = phoneEncrypted;
+        this.postalCode = postalCode;
+        this.addressEncrypted = addressEncrypted;
+        this.detailAddressEncrypted = detailAddressEncrypted;
+        this.status = "ADDRESS_REGISTERED";
+    }
+
     public void delivered() {
         this.status = "DELIVERED";
         this.deliveredAt = Instant.now();

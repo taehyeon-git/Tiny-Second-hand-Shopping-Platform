@@ -105,13 +105,22 @@ export interface Trade {
 export interface Delivery {
   id: number
   transactionId: number
-  recipientName: string
-  maskedPhone: string
-  postalCode: string
-  address: string
+  recipientName?: string
+  maskedPhone?: string
+  postalCode?: string
+  address?: string
   detailAddress?: string
   courier?: string
   trackingNumber?: string
+  status: string
+}
+
+export interface DirectSchedule {
+  id: number
+  transactionId: number
+  proposerId: number
+  location?: string
+  meetingAt: string
   status: string
 }
 

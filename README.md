@@ -26,7 +26,7 @@ backend/                 Spring Boot 기능별 패키지와 Flyway
 frontend/                React 애플리케이션, 단위/E2E 테스트
 infrastructure/nginx/    API·WebSocket·SPA 리버스 프록시
 docs/                    아키텍처, ERD, 보안, 운영 문서
-docker-compose.yml       전체 실행
+docker-compose.yml       개발용 전체 실행(Mock Provider·dev 시드 기본)
 docker-compose.dev.yml   PostgreSQL·Redis·MinIO만 실행
 ```
 
@@ -41,7 +41,7 @@ docker-compose.dev.yml   PostgreSQL·Redis·MinIO만 실행
 Copy-Item .env.example .env
 ```
 
-개발 기본값으로도 실행됩니다. 운영에서는 최소한 DB/Redis/MinIO 비밀번호, `APP_ENCRYPTION_KEY`, `APP_PAYMENT_WEBHOOK_SECRET`을 충분히 긴 무작위 값으로 바꾸고 `APP_COOKIE_SECURE=true`와 HTTPS를 사용하십시오. `.env`는 커밋하지 않습니다.
+개발 기본값으로도 실행됩니다. `docker-compose.yml`은 로컬 검증 전용이며 기본 프로필은 `docker,dev`입니다. 운영에서는 `SPRING_PROFILES_ACTIVE=prod`와 계약된 Provider를 지정하고 DB/Redis/MinIO 비밀번호, `APP_ENCRYPTION_KEY`, `APP_PAYMENT_WEBHOOK_SECRET`을 32자 이상의 무작위 값으로 바꾸며 `APP_COOKIE_SECURE=true`와 HTTPS를 사용하십시오. Mock 결제·Mock 본인인증·Console 메일, 기본 비밀값 또는 개발 시드가 남아 있으면 `prod` 프로필은 기동을 거부합니다. `.env`는 커밋하지 않습니다.
 
 ## 실행 방법
 
@@ -113,11 +113,11 @@ npm run e2e -- --project=chromium
 - Backend health: http://localhost/actuator/health
 - Nginx health: http://localhost/healthz
 - MinIO Console: http://localhost:9001 (`tiny-market` / `.env`의 `MINIO_ROOT_PASSWORD`)
-- 개발 Mailbox: 로그인 없이 http://localhost/api/dev/mailbox 에서 재설정 메일 확인(`dev` 전용)
+- 개발 Mailbox: `GET http://localhost/api/dev/mailbox/{가입 이메일}` (`dev` 전용)
 
 ## 보안 주의사항
 
-서버 세션·CSRF 쿠키·BCrypt cost 12·객체 단위 권한·Redis Rate Limit·허용 목록 정렬·파일 시그니처 검증·배송지 AES-GCM 암호화·CSP를 적용했습니다. 카드번호/CVC는 수집하거나 저장하지 않습니다. 개발 계정, Mock Provider, 공개 MinIO 버킷과 기본 비밀값은 운영에서 사용할 수 없습니다. 자세한 내용은 [보안 문서](docs/security.md)를 확인하십시오.
+서버 세션·CSRF 쿠키·BCrypt cost 12·객체/STOMP 목적지 권한·계정 상태 기반 세션 폐기·Redis Rate Limit·파일 시그니처/픽셀 검증·배송지 AES-GCM 암호화·비공개 신고 첨부·CSP를 적용했습니다. 카드번호/CVC는 수집하거나 저장하지 않습니다. 개발 계정, Mock Provider와 기본 비밀값은 운영에서 사용할 수 없고 MinIO 버킷은 익명 접근을 끈 채 백엔드를 통해 제공합니다. 자세한 내용은 [보안 문서](docs/security.md)를 확인하십시오.
 
 ## 알려진 제한사항
 
@@ -125,6 +125,8 @@ npm run e2e -- --project=chromium
 - 거리 검색은 PostGIS 없이 위·경도 bounding box 근사값을 사용합니다.
 - WebSocket 브로커는 단일 인스턴스용 Spring simple broker입니다. 다중 인스턴스 운영은 외부 STOMP broker 또는 Redis fan-out으로 교체해야 합니다.
 - 개발 시드 이미지는 외부 Unsplash URL을 사용합니다. 직접 업로드한 파일은 MinIO/로컬 저장소를 사용합니다.
+- 직거래 일정 변경·취소·자동 만료는 기존 API가 없어 제공하지 않습니다. 거래 완료 후 일정 위치는 API 응답에서 숨깁니다.
+- 관리자용 전체 배송지 상세 조회 API는 제공하지 않습니다. 향후 법적·운영 필요로 추가할 경우 별도 권한과 조회 감사 로그가 필요합니다.
 - 운영 배포 전 TLS 종료, 비밀 관리 시스템, 사설 MinIO 정책, 백업·복구, 로그 수집 및 악성 이미지 스캐너를 구성해야 합니다.
 
 ## 문서

@@ -5,6 +5,7 @@ import com.tinysecondhand.marketplace.trade.entity.TradeTransaction;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
+import java.util.Collection;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -16,6 +17,11 @@ public interface TradeTransactionRepository extends JpaRepository<TradeTransacti
     Optional<TradeTransaction> findByIdForUpdate(@Param("id") Long id);
 
     List<TradeTransaction> findAllByProductIdAndStatus(Long productId, TradeStatus status);
+
+    boolean existsByProductIdAndStatusIn(Long productId, Collection<TradeStatus> statuses);
+
+    List<TradeTransaction> findAllByProductIdAndStatusIn(
+            Long productId, Collection<TradeStatus> statuses);
 
     @Query("""
             select t from TradeTransaction t

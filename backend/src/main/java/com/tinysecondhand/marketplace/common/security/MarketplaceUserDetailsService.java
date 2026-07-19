@@ -22,10 +22,10 @@ public class MarketplaceUserDetailsService implements UserDetailsService {
         return new UserPrincipal(
                 user.getId(),
                 user.getLoginId(),
-                user.getPasswordHash(),
                 user.getNickname(),
                 user.getRole(),
                 user.getStatus() == UserStatus.ACTIVE,
-                !user.isTemporarilyLocked());
+                !user.isTemporarilyLocked(),
+                user.getSessionVersion());
     }
 }

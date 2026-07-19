@@ -23,7 +23,17 @@ public class TradeStatusPolicy {
         allow(TradeStatus.PURCHASE_CONFIRMED, TradeStatus.COMPLETED);
         allow(TradeStatus.CANCEL_REQUESTED, TradeStatus.CANCELLED, TradeStatus.REFUND_REQUESTED, TradeStatus.DISPUTED);
         allow(TradeStatus.REFUND_REQUESTED, TradeStatus.REFUNDED, TradeStatus.DISPUTED);
-        allow(TradeStatus.DISPUTED, TradeStatus.REFUNDED, TradeStatus.COMPLETED, TradeStatus.CANCELLED);
+        allow(TradeStatus.DISPUTED,
+                TradeStatus.PAID,
+                TradeStatus.PREPARING_SHIPMENT,
+                TradeStatus.SHIPPED,
+                TradeStatus.DIRECT_MEETING_PENDING,
+                TradeStatus.DELIVERED,
+                TradeStatus.CANCEL_REQUESTED,
+                TradeStatus.REFUND_REQUESTED,
+                TradeStatus.REFUNDED,
+                TradeStatus.COMPLETED,
+                TradeStatus.CANCELLED);
     }
 
     public boolean canTransition(TradeStatus from, TradeStatus to) {

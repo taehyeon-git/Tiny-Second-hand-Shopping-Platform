@@ -16,12 +16,16 @@ import com.tinysecondhand.marketplace.product.repository.ProductRepository;
 import com.tinysecondhand.marketplace.product.repository.ProductViewRepository;
 import com.tinysecondhand.marketplace.storage.ImageUploadService;
 import com.tinysecondhand.marketplace.notification.service.NotificationService;
+import com.tinysecondhand.marketplace.trade.entity.TradeStatus;
+import com.tinysecondhand.marketplace.trade.repository.TradeTransactionRepository;
 import com.tinysecondhand.marketplace.user.entity.User;
 import com.tinysecondhand.marketplace.user.repository.UserRepository;
 import jakarta.persistence.criteria.Predicate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -30,6 +34,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -45,6 +51,18 @@ public class ProductService {
     private final ProductPolicyService policy;
     private final int maxImages;
     private final NotificationService notifications;
+    private final TradeTransactionRepository transactions;
+    private static final Set<TradeStatus> PROTECTED_TRADE_STATUSES = Set.of(
+            TradeStatus.PAYMENT_PENDING,
+            TradeStatus.PAID,
+            TradeStatus.PREPARING_SHIPMENT,
+            TradeStatus.SHIPPED,
+            TradeStatus.DIRECT_MEETING_PENDING,
+            TradeStatus.DELIVERED,
+            TradeStatus.PURCHASE_CONFIRMED,
+            TradeStatus.CANCEL_REQUESTED,
+            TradeStatus.REFUND_REQUESTED,
+            TradeStatus.DISPUTED);
 
     public ProductService(
             ProductRepository products,
@@ -56,6 +74,7 @@ public class ProductService {
             ImageUploadService uploads,
             ProductPolicyService policy,
             NotificationService notifications,
+            TradeTransactionRepository transactions,
             @Value("${app.storage.max-images-per-product:8}") int maxImages) {
         this.products = products;
         this.images = images;
@@ -66,6 +85,7 @@ public class ProductService {
         this.uploads = uploads;
         this.policy = policy;
         this.notifications = notifications;
+        this.transactions = transactions;
         this.maxImages = maxImages;
     }
 
@@ -95,6 +115,7 @@ public class ProductService {
     public ProductDtos.ProductDetail update(
             Long productId, Long actorId, ProductDtos.ProductRequest request) {
         Product product = requireOwned(productId, actorId);
+        ensureNoProtectedTransaction(product);
         long previousPrice = product.getPrice();
         SaleStatus previousStatus = product.getSaleStatus();
         ProductPolicyService.Inspection inspection = policy.inspect(request.title(), request.description());
@@ -118,13 +139,21 @@ public class ProductService {
 
     @Transactional
     public void delete(Long productId, Long actorId) {
-        requireOwned(productId, actorId).changeSaleStatus(SaleStatus.DELETED);
+        Product product = requireOwned(productId, actorId);
+        ensureNoProtectedTransaction(product);
+        List<ProductImage> productImages = images.findAllByProductIdOrderBySortOrderAsc(productId);
+        images.deleteAll(productImages);
+        images.flush();
+        product.changeSaleStatus(SaleStatus.DELETED);
+        productImages.forEach(image -> deleteAfterCommit(
+                image.getStorageKey(), thumbnailKey(image)));
     }
 
     @Transactional
     public ProductDtos.ProductDetail changeStatus(
             Long productId, Long actorId, SaleStatus target) {
         Product product = requireOwned(productId, actorId);
+        ensureNoProtectedTransaction(product);
         long previousPrice = product.getPrice();
         SaleStatus previousStatus = product.getSaleStatus();
         product.changeSaleStatus(target);
@@ -213,20 +242,23 @@ public class ProductService {
             }
             return builder.and(predicates.toArray(Predicate[]::new));
         };
-        return products.findAll(specification, PageRequest.of(page, size, sort)).map(this::summary);
+        Page<Product> result = products.findAll(specification, PageRequest.of(page, size, sort));
+        Map<Long, String> thumbnails = thumbnails(result.getContent());
+        return result.map(product -> summary(product, thumbnails.get(product.getId())));
     }
 
     @Transactional(readOnly = true)
     public List<ProductDtos.ProductSummary> mine(Long sellerId) {
-        return products.findAllBySellerIdAndSaleStatusNotOrderByCreatedAtDesc(
-                        sellerId, SaleStatus.DELETED, PageRequest.of(0, 100))
-                .stream().map(this::summary).toList();
+        List<Product> result = products.findAllBySellerIdAndSaleStatusNotOrderByCreatedAtDesc(
+                sellerId, SaleStatus.DELETED, PageRequest.of(0, 100));
+        return summaries(result);
     }
 
     @Transactional
     public ProductDtos.ImageResponse upload(
             Long productId, Long actorId, MultipartFile file, boolean primary) {
         Product product = requireOwned(productId, actorId);
+        ensureNoProtectedTransaction(product);
         long count = images.countByProductId(productId);
         if (count >= maxImages) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "상품 이미지는 최대 " + maxImages + "장까지 등록할 수 있습니다.");
@@ -245,18 +277,23 @@ public class ProductService {
         if (image.isPrimary()) {
             images.findAllByProductIdOrderBySortOrderAsc(productId).forEach(existing -> existing.setPrimary(false));
         }
-        images.save(image);
-        return map(image);
+        try {
+            images.saveAndFlush(image);
+            return map(image);
+        } catch (RuntimeException exception) {
+            uploads.delete(stored.key(), stored.thumbnailKey());
+            throw exception;
+        }
     }
 
     @Transactional
     public void deleteImage(Long productId, Long imageId, Long actorId) {
-        requireOwned(productId, actorId);
+        Product product = requireOwned(productId, actorId);
+        ensureNoProtectedTransaction(product);
         ProductImage image = images.findById(imageId)
                 .filter(value -> value.getProduct().getId().equals(productId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        String thumbnailKey = image.getThumbnailUrl() == null
-                ? null : image.getThumbnailUrl().substring(image.getThumbnailUrl().lastIndexOf('/') + 1);
+        String thumbnailKey = thumbnailKey(image);
         boolean wasPrimary = image.isPrimary();
         images.delete(image);
         images.flush();
@@ -268,13 +305,14 @@ public class ProductService {
             remaining.forEach(value -> value.setPrimary(false));
             remaining.getFirst().setPrimary(true);
         }
-        uploads.delete(image.getStorageKey(), thumbnailKey);
+        deleteAfterCommit(image.getStorageKey(), thumbnailKey);
     }
 
     @Transactional
     public List<ProductDtos.ImageResponse> reorderImages(
             Long productId, Long actorId, ProductDtos.ImageOrderRequest request) {
-        requireOwned(productId, actorId);
+        Product product = requireOwned(productId, actorId);
+        ensureNoProtectedTransaction(product);
         List<ProductImage> current = images.findAllByProductIdOrderBySortOrderAsc(productId);
         Set<Long> currentIds = current.stream().map(ProductImage::getId).collect(java.util.stream.Collectors.toSet());
         Set<Long> requestedIds = new java.util.HashSet<>(request.imageIds());
@@ -320,8 +358,11 @@ public class ProductService {
     public Page<ProductDtos.ProductSummary> favorites(Long userId, int page, int size) {
         Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, Math.min(size, 50)),
                 Sort.by(Sort.Direction.DESC, "createdAt"));
-        return favorites.findAllByUserId(userId, pageable)
-                .map(favorite -> summary(favorite.getProduct()));
+        Page<Favorite> result = favorites.findAllByUserId(userId, pageable);
+        Map<Long, String> thumbnails = thumbnails(
+                result.getContent().stream().map(Favorite::getProduct).toList());
+        return result.map(favorite -> summary(
+                favorite.getProduct(), thumbnails.get(favorite.getProduct().getId())));
     }
 
     public Product requireProduct(Long id) {
@@ -344,6 +385,35 @@ public class ProductService {
         return categories.findById(id)
                 .filter(Category::isEnabled)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    private void ensureNoProtectedTransaction(Product product) {
+        if (product.getSaleStatus() == SaleStatus.RESERVED
+                || transactions.existsByProductIdAndStatusIn(
+                        product.getId(), PROTECTED_TRADE_STATUSES)) {
+            throw new BusinessException(
+                    ErrorCode.INVALID_STATE,
+                    "진행 중인 거래를 먼저 취소하거나 완료한 뒤 상품 정보를 변경해 주세요.");
+        }
+    }
+
+    private String thumbnailKey(ProductImage image) {
+        return image.getThumbnailUrl() == null
+                ? null
+                : image.getThumbnailUrl().substring(image.getThumbnailUrl().lastIndexOf('/') + 1);
+    }
+
+    private void deleteAfterCommit(String key, String thumbnailKey) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            uploads.delete(key, thumbnailKey);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                uploads.delete(key, thumbnailKey);
+            }
+        });
     }
 
     private ProductDtos.ProductDetail map(Product product, Long viewerId) {
@@ -372,12 +442,17 @@ public class ProductService {
     }
 
     public ProductDtos.ProductSummary summary(Product product) {
-        String thumbnail = images.findAllByProductIdOrderBySortOrderAsc(product.getId()).stream()
-                .filter(ProductImage::isPrimary)
-                .findFirst()
-                .or(() -> images.findAllByProductIdOrderBySortOrderAsc(product.getId()).stream().findFirst())
-                .map(image -> image.getThumbnailUrl() == null ? image.getImageUrl() : image.getThumbnailUrl())
-                .orElse(null);
+        return summary(product, thumbnails(List.of(product)).get(product.getId()));
+    }
+
+    public List<ProductDtos.ProductSummary> summaries(List<Product> products) {
+        Map<Long, String> thumbnails = thumbnails(products);
+        return products.stream()
+                .map(product -> summary(product, thumbnails.get(product.getId())))
+                .toList();
+    }
+
+    private ProductDtos.ProductSummary summary(Product product, String thumbnail) {
         return new ProductDtos.ProductSummary(
                 product.getId(),
                 product.getTitle(),
@@ -390,6 +465,25 @@ public class ProductService {
                 product.getFavoriteCount(),
                 thumbnail,
                 product.getCreatedAt());
+    }
+
+    private Map<Long, String> thumbnails(List<Product> productList) {
+        List<Long> ids = productList.stream().map(Product::getId).distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, ProductImage> selected = new LinkedHashMap<>();
+        for (ProductImage image : images.findAllByProductIdInOrderByProductIdAscSortOrderAsc(ids)) {
+            ProductImage current = selected.get(image.getProduct().getId());
+            if (current == null || (!current.isPrimary() && image.isPrimary())) {
+                selected.put(image.getProduct().getId(), image);
+            }
+        }
+        Map<Long, String> result = new LinkedHashMap<>();
+        selected.forEach((id, image) -> result.put(
+                id,
+                image.getThumbnailUrl() == null ? image.getImageUrl() : image.getThumbnailUrl()));
+        return result;
     }
 
     private ProductDtos.ImageResponse map(ProductImage image) {

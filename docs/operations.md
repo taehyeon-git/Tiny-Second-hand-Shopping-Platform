@@ -4,7 +4,7 @@
 
 - `dev`: 개발 계정·샘플 데이터와 Console Mailbox를 활성화합니다.
 - `docker,dev`: 전체 Compose 기본값입니다. 외부 서비스는 Mock, 저장소는 MinIO입니다.
-- 운영: `dev`를 제외하고 모든 비밀·Provider·CORS·쿠키 값을 환경에서 주입합니다.
+- `prod`: Swagger와 개발 API를 비활성화하고 Actuator를 health/info로 제한합니다. Mock/Console Provider, 기본·짧은 비밀값 또는 개발 시드가 있으면 기동에 실패합니다.
 
 ## 시작과 상태 확인
 
@@ -18,9 +18,9 @@ Nginx `/healthz`, Spring `/actuator/health/liveness`, `/actuator/health/readines
 
 ## 로그와 관측성
 
-- 백엔드 로그는 timestamp, level, requestId, logger, message를 JSON 한 줄로 출력합니다.
+- 백엔드 로그는 `time`, `level`, `requestId`, `logger`, `message` 순서의 한 줄 일반 텍스트 형식입니다. JSON 로그라고 가정하지 않습니다.
 - 외부 `X-Request-Id`는 안전한 형식만 허용하고 없으면 서버가 생성해 응답에도 반환합니다.
-- Actuator는 health, info, metrics, prometheus를 노출합니다. 인터넷에 직접 공개하지 말고 운영망 또는 인증 프록시로 제한하십시오.
+- 개발 프로필 Actuator는 health, info, metrics만 노출하고, `prod`는 health와 info만 노출합니다. Prometheus registry는 추가하지 않았습니다.
 - 로그인 실패, 결제 상태, 신고 처리와 관리자 변경은 보안/감사 이벤트로 남깁니다.
 
 ## 백업과 복구
@@ -60,7 +60,7 @@ flowchart TD
 ## 장애 대응
 
 - DB 장애: 쓰기를 중단하고 복구 우선, 결제 Provider 상태와 로컬 결제 상태를 대조합니다.
-- Redis 장애: 로그인/Rate Limit이 실패 폐쇄되도록 운영 정책을 선택하고 세션 재로그인을 안내합니다.
+- Redis 장애: 로그인·비밀번호 재설정·결제 Rate Limit은 실패 폐쇄하고, 채팅 같은 비핵심 범위는 가용성을 위해 실패 개방합니다. 실패 횟수는 `tiny_market_rate_limit_backend_failures` 지표와 로그에 남습니다.
 - MinIO 장애: 상품 메타데이터 저장과 파일 저장을 분리해 고아 객체/행 정리 작업을 수행합니다.
 - Webhook 지연: `payment_events`의 providerEventId와 payload hash로 재처리하며 서명 불일치는 처리하지 않습니다.
 - 의심 계정: 자동 영구 정지하지 않고 위험 이벤트와 신고 증거를 검토한 뒤 사유를 포함해 제재합니다.

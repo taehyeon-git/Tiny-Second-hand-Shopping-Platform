@@ -51,6 +51,9 @@ public class User extends BaseEntity {
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
+    @Column(name = "session_version", nullable = false)
+    private int sessionVersion;
+
     protected User() {}
 
     public User(String email, String loginId, String passwordHash, String nickname, UserRole role) {
@@ -82,6 +85,7 @@ public class User extends BaseEntity {
 
     public void changePassword(String newPasswordHash) {
         passwordHash = newPasswordHash;
+        sessionVersion++;
     }
 
     public void updatePublicProfile(String newNickname) {
@@ -90,6 +94,7 @@ public class User extends BaseEntity {
 
     public void suspend() {
         status = UserStatus.SUSPENDED;
+        sessionVersion++;
     }
 
     public void activate() {
@@ -98,10 +103,12 @@ public class User extends BaseEntity {
 
     public void ban() {
         status = UserStatus.BANNED;
+        sessionVersion++;
     }
 
     public void withdraw() {
         status = UserStatus.WITHDRAWN;
+        sessionVersion++;
         deletedAt = Instant.now();
         email = "withdrawn-" + id + "@deleted.invalid";
         loginId = "withdrawn-" + id;
@@ -118,4 +125,5 @@ public class User extends BaseEntity {
     public int getLoginFailedCount() { return loginFailedCount; }
     public Instant getLockedUntil() { return lockedUntil; }
     public Instant getLastLoginAt() { return lastLoginAt; }
+    public int getSessionVersion() { return sessionVersion; }
 }

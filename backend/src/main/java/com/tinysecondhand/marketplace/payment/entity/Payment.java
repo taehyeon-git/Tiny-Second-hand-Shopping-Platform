@@ -64,6 +64,14 @@ public class Payment extends BaseEntity {
         this.paidAt = Instant.now();
     }
 
+    public void markInProgress(String providerPaymentId) {
+        if (status != PaymentStatus.READY) {
+            throw new IllegalStateException("Only a ready payment can be started");
+        }
+        this.providerPaymentId = providerPaymentId;
+        this.status = PaymentStatus.IN_PROGRESS;
+    }
+
     public void markFailed(String reason) {
         status = PaymentStatus.FAILED;
         failureReason = reason;
@@ -71,6 +79,10 @@ public class Payment extends BaseEntity {
 
     public void markRefunded() {
         status = PaymentStatus.REFUNDED;
+    }
+
+    public void markCancelled() {
+        status = PaymentStatus.CANCELLED;
     }
 
     public Long getId() { return id; }

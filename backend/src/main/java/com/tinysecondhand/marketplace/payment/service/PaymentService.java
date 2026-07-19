@@ -3,150 +3,110 @@ package com.tinysecondhand.marketplace.payment.service;
 import com.tinysecondhand.marketplace.common.error.BusinessException;
 import com.tinysecondhand.marketplace.common.error.ErrorCode;
 import com.tinysecondhand.marketplace.common.security.RateLimitService;
-import com.tinysecondhand.marketplace.delivery.repository.DeliveryRepository;
-import com.tinysecondhand.marketplace.payment.entity.Payment;
-import com.tinysecondhand.marketplace.payment.entity.PaymentStatus;
-import com.tinysecondhand.marketplace.payment.entity.Refund;
 import com.tinysecondhand.marketplace.payment.provider.PaymentProvider;
-import com.tinysecondhand.marketplace.payment.repository.PaymentRepository;
-import com.tinysecondhand.marketplace.payment.repository.RefundRepository;
-import com.tinysecondhand.marketplace.product.entity.SaleStatus;
-import com.tinysecondhand.marketplace.notification.service.NotificationService;
-import com.tinysecondhand.marketplace.product.entity.TradeMethod;
 import com.tinysecondhand.marketplace.trade.dto.TradeDtos;
-import com.tinysecondhand.marketplace.trade.entity.TradeStatus;
-import com.tinysecondhand.marketplace.trade.entity.TradeTransaction;
-import com.tinysecondhand.marketplace.trade.service.TradeService;
 import java.time.Duration;
-import java.util.Optional;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PaymentService {
-    private final PaymentRepository payments;
+    private static final Object[] IDEMPOTENCY_LOCKS = createLocks(64);
+
+    private final PaymentTransactionService transactions;
     private final PaymentProvider provider;
-    private final TradeService trades;
     private final RateLimitService limits;
-    private final NotificationService notifications;
-    private final RefundRepository refunds;
-    private final DeliveryRepository deliveries;
 
     public PaymentService(
-            PaymentRepository payments,
+            PaymentTransactionService transactions,
             PaymentProvider provider,
-            TradeService trades,
-            RateLimitService limits,
-            NotificationService notifications,
-            RefundRepository refunds,
-            DeliveryRepository deliveries) {
-        this.payments = payments;
+            RateLimitService limits) {
+        this.transactions = transactions;
         this.provider = provider;
-        this.trades = trades;
         this.limits = limits;
-        this.notifications = notifications;
-        this.refunds = refunds;
-        this.deliveries = deliveries;
     }
 
-    @Transactional
     public TradeDtos.PaymentResponse pay(
             Long transactionId, Long buyerId, String idempotencyKey, Long clientAmount) {
         if (idempotencyKey == null || !idempotencyKey.matches("[A-Za-z0-9_-]{16,100}")) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST, "유효한 Idempotency-Key가 필요합니다.");
         }
         limits.check("payment", buyerId.toString(), 10, Duration.ofMinutes(10));
-        Optional<Payment> existing = payments.findByIdempotencyKey(idempotencyKey);
-        if (existing.isPresent()) {
-            Payment payment = existing.get();
-            if (!payment.getTransaction().getId().equals(transactionId)) {
-                throw new BusinessException(ErrorCode.DUPLICATE_RESOURCE);
+        synchronized (lockFor("pay:" + idempotencyKey)) {
+            PaymentTransactionService.PaymentPreparation preparation = transactions.prepare(
+                    transactionId, buyerId, idempotencyKey, clientAmount, provider.name());
+            if (preparation.existing()) {
+                return preparation.response();
             }
-            return map(payment);
+            try {
+                PaymentProvider.PaymentResult created = provider.createPayment(
+                        transactionId, preparation.amount(), idempotencyKey);
+                if (!successful(created) || created.providerPaymentId() == null) {
+                    return fail(preparation.paymentId(), created == null ? null : created.message());
+                }
+                transactions.markInProgress(preparation.paymentId(), created.providerPaymentId());
+                PaymentProvider.PaymentResult confirmed = provider.confirmPayment(
+                        created.providerPaymentId(), preparation.amount());
+                if (!successful(confirmed) || !"PAID".equals(confirmed.status())
+                        || !created.providerPaymentId().equals(confirmed.providerPaymentId())) {
+                    return fail(preparation.paymentId(), confirmed == null ? null : confirmed.message());
+                }
+                return transactions.completePaid(
+                        preparation.paymentId(), buyerId, confirmed.providerPaymentId());
+            } catch (BusinessException exception) {
+                throw exception;
+            } catch (RuntimeException providerFailure) {
+                transactions.markFailed(preparation.paymentId(), "Provider exception");
+                throw new BusinessException(ErrorCode.INVALID_STATE, "결제 승인에 실패했습니다.");
+            }
         }
-        TradeTransaction transaction = trades.requireLocked(transactionId);
-        if (!transaction.getBuyer().getId().equals(buyerId)) {
-            throw new BusinessException(ErrorCode.ACCESS_DENIED);
-        }
-        if (transaction.getStatus() != TradeStatus.PAYMENT_PENDING) {
-            throw new BusinessException(ErrorCode.PAYMENT_ALREADY_PROCESSED);
-        }
-        if (transaction.getTradeMethod() == TradeMethod.SHIPPING
-                && !deliveries.existsByTransactionId(transactionId)) {
-            throw new BusinessException(ErrorCode.INVALID_STATE, "배송지를 먼저 등록한 후 결제해 주세요.");
-        }
-        long amount = transaction.getAgreedPrice();
-        if (clientAmount != null && clientAmount != amount) {
-            throw new BusinessException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
-        }
-        Payment payment = payments.save(new Payment(transaction, provider.name(), idempotencyKey, amount));
-        PaymentProvider.PaymentResult created = provider.createPayment(transactionId, amount, idempotencyKey);
-        PaymentProvider.PaymentResult confirmed = provider.confirmPayment(created.providerPaymentId(), amount);
-        if (!created.success() || !confirmed.success() || !"PAID".equals(confirmed.status())) {
-            payment.markFailed(confirmed.message());
-            throw new BusinessException(ErrorCode.INVALID_STATE, "결제 승인에 실패했습니다.");
-        }
-        payment.markPaid(confirmed.providerPaymentId());
-        trades.transition(transaction, TradeStatus.PAID, transaction.getBuyer(), "결제 완료");
-        notifications.send(
-                transaction.getBuyer().getId(),
-                "PAYMENT_COMPLETED",
-                "결제가 완료되었습니다.",
-                "판매자가 거래를 준비하고 있습니다.",
-                "/transactions/" + transaction.getId());
-        notifications.send(
-                transaction.getSeller().getId(),
-                "PAYMENT_COMPLETED",
-                "구매자의 결제가 완료되었습니다.",
-                "배송 또는 직거래를 준비해 주세요.",
-                "/transactions/" + transaction.getId());
-        return map(payment);
     }
 
-    @Transactional
     public TradeDtos.PaymentResponse refund(Long transactionId, Long actorId, String reason) {
-        TradeTransaction transaction = trades.requireLockedParty(transactionId, actorId);
-        if (transaction.getStatus() != TradeStatus.CANCEL_REQUESTED
-                && transaction.getStatus() != TradeStatus.REFUND_REQUESTED
-                && transaction.getStatus() != TradeStatus.DISPUTED) {
-            throw new BusinessException(ErrorCode.INVALID_STATE);
+        synchronized (lockFor("refund-transaction:" + transactionId)) {
+            PaymentTransactionService.RefundPreparation preparation =
+                    transactions.prepareRefund(transactionId, actorId, reason);
+            PaymentProvider.PaymentResult result = provider.refundPayment(
+                    preparation.providerPaymentId(), preparation.amount(), reason);
+            if (!successful(result) || !"REFUNDED".equals(result.status())) {
+                throw new BusinessException(ErrorCode.INVALID_STATE, "환불 처리에 실패했습니다.");
+            }
+            return transactions.completeRefund(preparation, result.providerPaymentId());
         }
-        Payment payment = payments.findFirstByTransactionIdAndStatusOrderByCreatedAtDesc(
-                        transactionId, PaymentStatus.PAID)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
-        if (transaction.getStatus() == TradeStatus.CANCEL_REQUESTED) {
-            trades.transition(transaction, TradeStatus.REFUND_REQUESTED, trades.requireUser(actorId), reason);
-        }
-        PaymentProvider.PaymentResult result = provider.refundPayment(
-                payment.getProviderPaymentId(), payment.getAmount(), reason);
-        if (!result.success()) {
-            throw new BusinessException(ErrorCode.INVALID_STATE, "환불 처리에 실패했습니다.");
-        }
-        Refund refund = new Refund(payment, payment.getAmount(), reason);
-        refund.markCompleted(result.providerPaymentId());
-        refunds.save(refund);
-        payment.markRefunded();
-        trades.transition(transaction, TradeStatus.REFUNDED, trades.requireUser(actorId), reason);
-        notifications.send(
-                transaction.getBuyer().getId(),
-                "REFUND_COMPLETED",
-                "환불이 완료되었습니다.",
-                reason,
-                "/transactions/" + transaction.getId());
-        if (transaction.getProduct().getSaleStatus() == SaleStatus.RESERVED) {
-            transaction.getProduct().changeSaleStatus(SaleStatus.ON_SALE);
-        }
-        return map(payment);
     }
 
-    private TradeDtos.PaymentResponse map(Payment payment) {
-        return new TradeDtos.PaymentResponse(
-                payment.getId(),
-                payment.getTransaction().getId(),
-                payment.getProvider(),
-                payment.getProviderPaymentId(),
-                payment.getAmount(),
-                payment.getStatus().name(),
-                payment.getPaidAt());
+    public TradeDtos.PaymentResponse cancelDisputed(
+            Long transactionId, Long actorId, String reason) {
+        synchronized (lockFor("cancel-transaction:" + transactionId)) {
+            PaymentTransactionService.CancellationPreparation preparation =
+                    transactions.prepareCancellation(transactionId, actorId, reason);
+            PaymentProvider.PaymentResult result = provider.cancelPayment(
+                    preparation.providerPaymentId(), reason);
+            if (!successful(result) || !"CANCELLED".equals(result.status())) {
+                throw new BusinessException(ErrorCode.INVALID_STATE, "결제 취소 처리에 실패했습니다.");
+            }
+            return transactions.completeCancellation(preparation);
+        }
+    }
+
+    private TradeDtos.PaymentResponse fail(Long paymentId, String reason) {
+        transactions.markFailed(paymentId, reason);
+        throw new BusinessException(ErrorCode.INVALID_STATE, "결제 승인에 실패했습니다.");
+    }
+
+    private boolean successful(PaymentProvider.PaymentResult result) {
+        return result != null && result.success();
+    }
+
+    private Object lockFor(String value) {
+        int index = Math.floorMod(value.hashCode(), IDEMPOTENCY_LOCKS.length);
+        return IDEMPOTENCY_LOCKS[index];
+    }
+
+    private static Object[] createLocks(int count) {
+        Object[] locks = new Object[count];
+        for (int index = 0; index < count; index++) {
+            locks[index] = new Object();
+        }
+        return locks;
     }
 }

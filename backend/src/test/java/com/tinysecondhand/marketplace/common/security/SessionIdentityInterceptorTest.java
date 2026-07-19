@@ -20,7 +20,7 @@ class SessionIdentityInterceptorTest {
     @BeforeEach
     void authenticate() {
         UserPrincipal principal = new UserPrincipal(
-                2L, "seller", "hash", "판매자", UserRole.USER, true, true);
+                2L, "seller", "판매자", UserRole.USER, true, true, 0);
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(
                         principal, null, principal.getAuthorities()));

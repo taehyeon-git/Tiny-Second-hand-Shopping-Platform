@@ -6,6 +6,7 @@ import com.tinysecondhand.marketplace.trade.dto.TradeDtos;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import java.util.List;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -53,6 +54,11 @@ public class DeliveryController {
             @PathVariable Long transactionId,
             @Valid @RequestBody TradeDtos.DirectScheduleRequest request) {
         return deliveries.propose(transactionId, CurrentUser.require().id(), request);
+    }
+
+    @GetMapping("/transactions/{transactionId}/direct-schedules")
+    public List<TradeDtos.DirectScheduleResponse> schedules(@PathVariable Long transactionId) {
+        return deliveries.schedules(transactionId, CurrentUser.require().id());
     }
 
     @PostMapping("/direct-schedules/{scheduleId}/accept")

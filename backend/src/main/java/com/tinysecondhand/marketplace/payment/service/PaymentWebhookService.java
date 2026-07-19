@@ -10,6 +10,7 @@ import com.tinysecondhand.marketplace.payment.repository.PaymentRepository;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Objects;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,14 +21,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class PaymentWebhookService {
     private final PaymentRepository payments;
     private final PaymentEventRepository events;
+    private final PaymentTransactionService transactions;
     private final byte[] secret;
 
     public PaymentWebhookService(
             PaymentRepository payments,
             PaymentEventRepository events,
+            PaymentTransactionService transactions,
             @Value("${app.payment.webhook-secret}") String webhookSecret) {
         this.payments = payments;
         this.events = events;
+        this.transactions = transactions;
         this.secret = webhookSecret.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -43,12 +47,25 @@ public class PaymentWebhookService {
         var existing = events.findByProviderEventId(request.providerEventId());
         if (existing.isPresent()) {
             PaymentEvent event = existing.get();
+            if (!MessageDigest.isEqual(
+                    event.getPayloadHash().getBytes(StandardCharsets.US_ASCII),
+                    sha256(canonical).getBytes(StandardCharsets.US_ASCII))) {
+                throw new BusinessException(ErrorCode.INVALID_REQUEST, "동일 이벤트 ID의 본문이 일치하지 않습니다.");
+            }
             return new PaymentWebhookDtos.Response(
                     event.getId(), event.getProviderEventId(), true, event.getProcessedAt());
         }
 
         Payment payment = payments.findById(request.paymentId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (!Objects.equals(payment.getProviderPaymentId(), request.providerPaymentId())
+                || !payment.getTransaction().getId().equals(request.transactionId())) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST, "결제 식별자가 일치하지 않습니다.");
+        }
+        if (payment.getAmount() != request.amount()) {
+            throw new BusinessException(ErrorCode.PAYMENT_AMOUNT_MISMATCH);
+        }
+        transactions.applyWebhook(payment.getId(), request.eventType());
         PaymentEvent event = new PaymentEvent(
                 payment,
                 request.providerEventId(),
@@ -56,13 +73,18 @@ public class PaymentWebhookService {
                 true,
                 sha256(canonical));
         event.markProcessed();
-        events.save(event);
+        events.saveAndFlush(event);
         return new PaymentWebhookDtos.Response(
                 event.getId(), event.getProviderEventId(), false, event.getProcessedAt());
     }
 
     private String canonical(PaymentWebhookDtos.Request request) {
-        return request.providerEventId() + ":" + request.paymentId() + ":" + request.eventType();
+        return request.providerEventId()
+                + ":" + request.paymentId()
+                + ":" + request.providerPaymentId()
+                + ":" + request.transactionId()
+                + ":" + request.amount()
+                + ":" + request.eventType();
     }
 
     private String hmac(String value) {

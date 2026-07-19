@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { RequireAdmin, RequireAuth } from './components/RequireAuth'
 import { AdminPage } from './pages/AdminPage'
@@ -39,9 +39,9 @@ export function App() {
         <Route path="favorites" element={guard(<DashboardPage section="favorites" />)} />
         <Route path="recommendations" element={guard(<DashboardPage section="recommendations" />)} />
         <Route path="recent" element={guard(<DashboardPage section="recent" />)} />
-        <Route path="transactions" element={guard(<DashboardPage section="transactions" />)} />
-        <Route path="purchases" element={<Navigate to="/transactions?role=buyer" replace />} />
-        <Route path="sales" element={<Navigate to="/transactions?role=seller" replace />} />
+        <Route path="transactions" element={guard(<DashboardPage section="transactions" transactionRole="all" />)} />
+        <Route path="purchases" element={guard(<DashboardPage section="transactions" transactionRole="buyer" />)} />
+        <Route path="sales" element={guard(<DashboardPage section="transactions" transactionRole="seller" />)} />
         <Route path="notifications" element={guard(<DashboardPage section="notifications" />)} />
         <Route path="reports" element={guard(<DashboardPage section="reports" />)} />
         <Route path="blocks" element={guard(<DashboardPage section="blocks" />)} />

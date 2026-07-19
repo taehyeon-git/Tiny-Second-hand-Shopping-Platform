@@ -3,6 +3,7 @@ package com.tinysecondhand.marketplace.auth.controller;
 import com.tinysecondhand.marketplace.auth.dto.AuthDtos;
 import com.tinysecondhand.marketplace.auth.service.AuthService;
 import com.tinysecondhand.marketplace.common.security.CurrentUser;
+import com.tinysecondhand.marketplace.common.security.ClientIpResolver;
 import com.tinysecondhand.marketplace.common.security.RateLimitService;
 import com.tinysecondhand.marketplace.common.security.UserPrincipal;
 import com.tinysecondhand.marketplace.user.repository.UserRepository;
@@ -34,18 +35,21 @@ public class AuthController {
     private final SecurityContextRepository securityContexts;
     private final RateLimitService rateLimits;
     private final AuditService audit;
+    private final ClientIpResolver clientIps;
 
     public AuthController(
             AuthService authService,
             UserRepository users,
             SecurityContextRepository securityContexts,
             RateLimitService rateLimits,
-            AuditService audit) {
+            AuditService audit,
+            ClientIpResolver clientIps) {
         this.authService = authService;
         this.users = users;
         this.securityContexts = securityContexts;
         this.rateLimits = rateLimits;
         this.audit = audit;
+        this.clientIps = clientIps;
     }
 
     @GetMapping("/csrf")
@@ -58,7 +62,7 @@ public class AuthController {
     public AuthDtos.UserSession signUp(
             @Valid @RequestBody AuthDtos.SignUpRequest request,
             HttpServletRequest servletRequest) {
-        rateLimits.check("signup", servletRequest.getRemoteAddr(), 5, Duration.ofHours(1));
+        rateLimits.check("signup", clientIps.resolve(servletRequest), 5, Duration.ofHours(1));
         return authService.signUp(request);
     }
 
@@ -69,7 +73,7 @@ public class AuthController {
             HttpServletResponse servletResponse) {
         rateLimits.check(
                 "login",
-                servletRequest.getRemoteAddr() + ":" + request.loginIdOrEmail(),
+                clientIps.resolve(servletRequest) + ":" + request.loginIdOrEmail(),
                 10,
                 Duration.ofMinutes(15));
         UserPrincipal principal = authService.authenticate(request.loginIdOrEmail(), request.password());
@@ -106,7 +110,10 @@ public class AuthController {
 
     @GetMapping("/availability")
     public AuthDtos.AvailabilityResponse availability(
-            @RequestParam String field, @RequestParam String value) {
+            @RequestParam String field,
+            @RequestParam String value,
+            HttpServletRequest servletRequest) {
+        rateLimits.check("availability", clientIps.resolve(servletRequest), 30, Duration.ofMinutes(5));
         boolean available = switch (field) {
             case "email" -> !users.existsByEmailIgnoreCase(value);
             case "loginId" -> !users.existsByLoginIdIgnoreCase(value);
@@ -124,14 +131,20 @@ public class AuthController {
 
     @PostMapping("/password/reset/request")
     public AuthDtos.MessageResponse requestReset(
-            @Valid @RequestBody AuthDtos.PasswordResetRequest request) {
+            @Valid @RequestBody AuthDtos.PasswordResetRequest request,
+            HttpServletRequest servletRequest) {
+        rateLimits.check("password-reset", clientIps.resolve(servletRequest), 5, Duration.ofMinutes(30));
+        rateLimits.check("password-reset", request.email(), 3, Duration.ofMinutes(30));
         authService.requestPasswordReset(request.email());
         return new AuthDtos.MessageResponse("계정이 존재하면 재설정 안내를 전송했습니다.");
     }
 
     @PostMapping("/password/reset/confirm")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void confirmReset(@Valid @RequestBody AuthDtos.PasswordResetConfirmRequest request) {
+    public void confirmReset(
+            @Valid @RequestBody AuthDtos.PasswordResetConfirmRequest request,
+            HttpServletRequest servletRequest) {
+        rateLimits.check("password-reset", clientIps.resolve(servletRequest), 10, Duration.ofMinutes(30));
         authService.confirmPasswordReset(request.token(), request.newPassword());
     }
 

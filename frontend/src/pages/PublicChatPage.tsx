@@ -1,6 +1,6 @@
 import { Client } from '@stomp/stompjs'
 import SockJS from 'sockjs-client'
-import { Globe2, Hash, Lock, MapPinned, MessageCircle, Send } from 'lucide-react'
+import { Globe2, Hash, Lock, MapPinned, MessageCircle, Send, ShieldAlert } from 'lucide-react'
 import { FormEvent, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -74,6 +74,23 @@ export function PublicChatPage() {
     event.currentTarget.reset()
   }
 
+  async function reportMessage(messageId: number) {
+    const reason = window.prompt('신고 사유를 10자 이상 적어 주세요.')
+    if (!reason || reason.trim().length < 10) return
+    try {
+      await ensureCsrf()
+      await api.post('/reports', {
+        targetType: 'PUBLIC_MESSAGE',
+        targetId: messageId,
+        reportType: 'ABUSE',
+        reason,
+      })
+      window.alert('신고가 접수되었습니다.')
+    } catch (error) {
+      window.alert(errorMessage(error))
+    }
+  }
+
   return (
     <div className="page-container public-chat-page">
       <header className="page-heading"><p className="eyebrow">NEIGHBORHOOD</p><div><h1>동네 이야기</h1><p>지역과 관심사가 같은 이웃과 가볍게 이야기해 보세요.</p></div></header>
@@ -99,6 +116,7 @@ export function PublicChatPage() {
                   <article key={message.id}>
                     <span className="mini-avatar">{message.senderNickname[0]}</span>
                     <div><p><strong>{message.senderNickname}</strong><time>{dateTime(message.createdAt)}</time></p><span>{message.content}</span></div>
+                    {message.senderId !== user.id && <button className="message-report" aria-label="메시지 신고" onClick={() => reportMessage(message.id)}><ShieldAlert /></button>}
                   </article>
                 ))}
               </div>

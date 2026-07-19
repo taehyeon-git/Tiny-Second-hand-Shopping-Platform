@@ -608,14 +608,19 @@ fieldset { border: 0; padding: 0; margin: 0; }
 .mini-product-list > a > svg { width: 14px; color: #9ba49f; }
 .list-toolbar { display: flex; justify-content: space-between; margin-bottom: 10px; color: var(--muted); font-size: 11px; }
 .notification-list { display: grid; gap: 7px; }
-.notification-list a { position: relative; display: flex; gap: 11px; border: 1px solid #cfe0d8; border-radius: 12px; background: #fbfefc; padding: 14px; }
-.notification-list a.read { border-color: var(--line); background: #fff; opacity: .72; }
-.notification-list a > span { width: 35px; height: 35px; display: grid; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green); }
-.notification-list a > div { display: flex; flex-direction: column; }
+.notification-list article { position: relative; display: flex; align-items: center; border: 1px solid #cfe0d8; border-radius: 12px; background: #fbfefc; }
+.notification-list article.read { border-color: var(--line); background: #fff; opacity: .72; }
+.notification-open { position: relative; display: flex; flex: 1; gap: 11px; align-items: center; border: 0; background: transparent; padding: 14px; text-align: left; }
+.notification-open > span { width: 35px; height: 35px; display: grid; flex: 0 0 auto; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green); }
+.notification-open > div { display: flex; flex-direction: column; }
+.notification-delete { margin-right: 10px; border: 0; background: transparent; color: var(--muted); }
+.notification-delete svg { width: 16px; }
 .notification-list strong { font-size: 12px; }
 .notification-list p { margin: 3px 0; color: #67736e; font-size: 11px; }
 .notification-list small { color: #96a09c; font-size: 9px; }
 .notification-list i { position: absolute; top: 15px; right: 15px; width: 7px; height: 7px; border-radius: 50%; background: var(--coral); }
+.direct-schedule-item { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.direct-schedule-item p { margin: 0; }
 .report-list { display: grid; gap: 10px; }
 .report-list article { border: 1px solid var(--line); border-radius: 13px; background: #fff; padding: 17px; }
 .report-list article > div:first-child { display: flex; align-items: center; gap: 8px; }

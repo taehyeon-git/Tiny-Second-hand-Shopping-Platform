@@ -31,6 +31,9 @@ public class ReportAttachment extends BaseEntity {
     @Column(name = "size_bytes", nullable = false)
     private long sizeBytes;
 
+    @Column(name = "storage_scope", nullable = false, length = 30)
+    private String storageScope;
+
     protected ReportAttachment() {}
 
     public ReportAttachment(Report report, String storageKey, String contentType, long sizeBytes) {
@@ -38,6 +41,7 @@ public class ReportAttachment extends BaseEntity {
         this.storageKey = storageKey;
         this.contentType = contentType;
         this.sizeBytes = sizeBytes;
+        this.storageScope = "PRIVATE";
     }
 
     public Long getId() { return id; }
@@ -45,4 +49,5 @@ public class ReportAttachment extends BaseEntity {
     public String getStorageKey() { return storageKey; }
     public String getContentType() { return contentType; }
     public long getSizeBytes() { return sizeBytes; }
+    public String getStorageScope() { return storageScope; }
 }

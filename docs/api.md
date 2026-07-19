@@ -1,6 +1,6 @@
 # API
 
-Swagger UI는 전체 Docker 기준 `http://localhost/swagger-ui.html`, OpenAPI JSON은 `http://localhost/v3/api-docs`입니다. 로컬 백엔드 직접 실행 시 포트는 `8080`입니다.
+개발용 전체 Docker에서 Swagger UI는 `http://localhost/swagger-ui.html`, OpenAPI JSON은 `http://localhost/v3/api-docs`입니다. `prod` 프로필에서는 둘 다 비활성화됩니다. 로컬 백엔드 직접 실행 시 포트는 `8080`입니다.
 
 ## 공통 규칙
 
@@ -52,8 +52,11 @@ Mock Webhook은 `POST /api/payments/webhooks/mock`이며 본문은 아래와 같
 {
   "providerEventId": "evt_mock_001",
   "paymentId": 1,
+  "providerPaymentId": "mock_payment_001",
+  "transactionId": 10,
+  "amount": 50000,
   "eventType": "PAYMENT_CONFIRMED"
 }
 ```
 
-`X-Payment-Signature`는 `providerEventId:paymentId:eventType` 문자열을 `APP_PAYMENT_WEBHOOK_SECRET`로 HMAC-SHA256한 소문자 hex 값입니다. 이벤트 ID 고유 제약과 조회-반환으로 재전송을 한 번만 처리합니다.
+`X-Payment-Signature`는 `providerEventId:paymentId:providerPaymentId:transactionId:amount:eventType` 문자열을 `APP_PAYMENT_WEBHOOK_SECRET`로 HMAC-SHA256한 소문자 hex 값입니다. 이벤트 ID와 payload hash를 함께 검증하고, 결제의 Provider ID·거래 ID·서버 금액·허용 상태 전이가 일치할 때만 Mock 결제 상태를 갱신합니다.

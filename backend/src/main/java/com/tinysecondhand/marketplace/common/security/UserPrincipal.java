@@ -11,11 +11,11 @@ import org.springframework.security.core.userdetails.UserDetails;
 public record UserPrincipal(
         Long id,
         String loginId,
-        String password,
         String nickname,
         UserRole role,
         boolean enabled,
-        boolean accountNonLocked) implements UserDetails, Serializable {
+        boolean accountNonLocked,
+        int sessionVersion) implements UserDetails, Serializable {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
@@ -29,7 +29,7 @@ public record UserPrincipal(
 
     @Override
     public String getPassword() {
-        return password;
+        return "";
     }
 
     @Override

@@ -10,7 +10,7 @@ import {
   ShieldAlert,
   UserCog,
 } from 'lucide-react'
-import { FormEvent } from 'react'
+import { FormEvent, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { Loading } from '../components/Loading'
@@ -87,7 +87,8 @@ function Dashboard() {
     queryKey: ['admin-dashboard'],
     queryFn: () => api.get<DashboardData>('/admin/dashboard').then((r) => r.data),
   })
-  if (!stats.data) return <Loading />
+  if (stats.isLoading) return <Loading />
+  if (stats.isError || !stats.data) return <AdminLoadError retry={() => stats.refetch()} />
   const data = stats.data
   return (
     <>
@@ -125,9 +126,11 @@ interface UserSummary {
 
 function Users() {
   const queryClient = useQueryClient()
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
   const users = useQuery({
-    queryKey: ['admin-users'],
-    queryFn: () => api.get<Page<UserSummary>>('/admin/users').then((r) => r.data),
+    queryKey: ['admin-users', query, page],
+    queryFn: () => api.get<Page<UserSummary>>('/admin/users', { params: { query, page, size: 20 } }).then((r) => r.data),
   })
   const sanction = useMutation({
     mutationFn: async ({ id, action }: { id: number; action: string }) => {
@@ -138,10 +141,11 @@ function Users() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
   })
-  if (!users.data) return <Loading />
+  if (users.isLoading) return <Loading />
+  if (users.isError || !users.data) return <AdminLoadError retry={() => users.refetch()} />
   return (
     <div className="admin-table-wrap">
-      <div className="admin-toolbar"><div><Search /><input placeholder="이메일·아이디·닉네임 검색" /></div><span>총 {users.data.totalElements}명</span></div>
+      <div className="admin-toolbar"><form onSubmit={(event) => { event.preventDefault(); const value = String(new FormData(event.currentTarget).get('query') || '').trim(); setPage(0); setQuery(value) }}><Search /><input name="query" defaultValue={query} placeholder="이메일·아이디·닉네임 검색" /><button className="button small secondary">검색</button></form><span>총 {users.data.totalElements}명</span></div>
       <table><thead><tr><th>사용자</th><th>역할</th><th>상태</th><th>최근 로그인</th><th>관리</th></tr></thead>
         <tbody>{users.data.content.map((user) => <tr key={user.id}>
           <td><strong>{user.nickname}</strong><small>{user.email} · {user.loginId}</small></td><td>{user.role}</td><td><StatusBadge status={user.status} /></td><td>{dateTime(user.lastLoginAt)}</td>
@@ -150,6 +154,7 @@ function Users() {
           </select></td>
         </tr>)}</tbody>
       </table>
+      <PageControls page={users.data.number} totalPages={users.data.totalPages} onPage={setPage} />
       {sanction.isError && <p className="field-error">{errorMessage(sanction.error)}</p>}
     </div>
   )
@@ -167,9 +172,11 @@ interface AdminProduct {
 
 function Products() {
   const queryClient = useQueryClient()
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
   const products = useQuery({
-    queryKey: ['admin-products'],
-    queryFn: () => api.get<Page<AdminProduct>>('/admin/products').then((r) => r.data),
+    queryKey: ['admin-products', query, page],
+    queryFn: () => api.get<Page<AdminProduct>>('/admin/products', { params: { query, page, size: 20 } }).then((r) => r.data),
   })
   const moderate = useMutation({
     mutationFn: async ({ id, action }: { id: number; action: string }) => {
@@ -180,12 +187,13 @@ function Products() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-products'] }),
   })
-  if (!products.data) return <Loading />
-  return <div className="admin-table-wrap"><div className="admin-toolbar"><div><Search /><input placeholder="상품명 검색" /></div><span>총 {products.data.totalElements}개</span></div>
+  if (products.isLoading) return <Loading />
+  if (products.isError || !products.data) return <AdminLoadError retry={() => products.refetch()} />
+  return <div className="admin-table-wrap"><div className="admin-toolbar"><form onSubmit={(event) => { event.preventDefault(); const value = String(new FormData(event.currentTarget).get('query') || '').trim(); setPage(0); setQuery(value) }}><Search /><input name="query" defaultValue={query} placeholder="상품명 검색" /><button className="button small secondary">검색</button></form><span>총 {products.data.totalElements}개</span></div>
     <table><thead><tr><th>상품</th><th>판매자</th><th>가격</th><th>상태</th><th>관리</th></tr></thead><tbody>{products.data.content.map((product) => (
       <tr key={product.id}><td><strong>{product.title}</strong><small>#{product.id} · {dateTime(product.createdAt)}</small></td><td>{product.sellerNickname}</td><td>{won(product.price)}</td><td><StatusBadge status={product.saleStatus} /></td>
         <td><select defaultValue="" aria-label="상품 관리" onChange={(e) => { if (e.target.value) moderate.mutate({ id: product.id, action: e.target.value }); e.target.value = '' }}><option value="">작업 선택</option><option value="HIDE">숨김</option><option value="UNHIDE">숨김 해제</option><option value="DELETE">삭제</option></select></td></tr>
-    ))}</tbody></table>
+    ))}</tbody></table><PageControls page={products.data.number} totalPages={products.data.totalPages} onPage={setPage} />
   </div>
 }
 
@@ -204,6 +212,7 @@ interface Report {
 
 function Reports() {
   const queryClient = useQueryClient()
+  const [page, setPage] = useState(0)
   const reports = useQuery({
     queryKey: ['admin-reports'],
     queryFn: () => api.get<Report[]>('/admin/reports').then((r) => r.data),
@@ -219,14 +228,18 @@ function Reports() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-reports'] }),
   })
   if (reports.isLoading) return <Loading />
-  return <div className="moderation-queue">{reports.data?.map((report) => (
+  if (reports.isError) return <AdminLoadError retry={() => reports.refetch()} />
+  const items = reports.data ?? []
+  const pageSize = 10
+  const pageItems = items.slice(page * pageSize, (page + 1) * pageSize)
+  return <><div className="moderation-queue">{pageItems.map((report) => (
     <article key={report.id}>
       <div><span className={`risk risk-${report.riskScore >= 70 ? 'high' : report.riskScore >= 40 ? 'medium' : 'low'}`}>위험 {report.riskScore}</span><small>{dateTime(report.createdAt)}</small></div>
       <h3>{report.targetType} #{report.targetId}</h3><strong>{report.reportType}</strong><p>{report.reason}</p>
       {report.attachments?.length ? <div className="report-evidence">{report.attachments.map((attachment) => <a key={attachment.id} href={attachment.url} target="_blank" rel="noreferrer"><img src={attachment.url} alt="신고 증거 이미지" /></a>)}</div> : null}
       <footer><button className="button secondary small" onClick={() => resolve.mutate({ report, approved: false })}>기각</button><button className="button primary small" onClick={() => resolve.mutate({ report, approved: true })}>승인 및 조치</button></footer>
     </article>
-  ))}</div>
+  ))}</div><PageControls page={page} totalPages={Math.ceil(items.length / pageSize)} onPage={setPage} /></>
 }
 
 interface AdminTransaction {
@@ -235,15 +248,17 @@ interface AdminTransaction {
 }
 
 function Transactions() {
+  const [page, setPage] = useState(0)
   const transactions = useQuery({
-    queryKey: ['admin-transactions'],
-    queryFn: () => api.get<Page<AdminTransaction>>('/admin/transactions').then((response) => response.data),
+    queryKey: ['admin-transactions', page],
+    queryFn: () => api.get<Page<AdminTransaction>>('/admin/transactions', { params: { page, size: 20 } }).then((response) => response.data),
   })
-  if (!transactions.data) return <Loading />
+  if (transactions.isLoading) return <Loading />
+  if (transactions.isError || !transactions.data) return <AdminLoadError retry={() => transactions.refetch()} />
   return <div className="admin-table-wrap"><table><thead><tr><th>거래</th><th>당사자</th><th>금액</th><th>상태</th></tr></thead><tbody>{transactions.data.content.map((trade) => <tr key={trade.id}>
     <td><strong>{trade.productTitle}</strong><small>#{trade.id} · {dateTime(trade.createdAt)}</small></td>
     <td>{trade.buyerNickname} ↔ {trade.sellerNickname}</td><td>{won(trade.agreedPrice)}</td><td><StatusBadge status={trade.status} /></td>
-  </tr>)}</tbody></table></div>
+  </tr>)}</tbody></table><PageControls page={transactions.data.number} totalPages={transactions.data.totalPages} onPage={setPage} /></div>
 }
 
 interface AdminPayment { id: number; transactionId: number; provider: string; amount: number; status: string; createdAt: string }
@@ -261,9 +276,10 @@ interface AdminDispute { id: number; transactionId: number; openedBy: number; re
 
 function Disputes() {
   const queryClient = useQueryClient()
+  const [page, setPage] = useState(0)
   const disputes = useQuery({ queryKey: ['admin-disputes'], queryFn: () => api.get<AdminDispute[]>('/admin/disputes').then((r) => r.data) })
   const resolve = useMutation({
-    mutationFn: async ({ id, action }: { id: number; action: 'RESOLVE' | 'REFUND' }) => {
+    mutationFn: async ({ id, action }: { id: number; action: 'RESUME' | 'COMPLETE' | 'CANCEL' | 'REFUND' }) => {
       const resolution = window.prompt('분쟁 처리 결과와 근거를 입력해 주세요.')
       if (!resolution || resolution.length < 5) throw new Error('처리 사유가 필요합니다.')
       await ensureCsrf()
@@ -271,8 +287,11 @@ function Disputes() {
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin-disputes'] }),
   })
-  if (!disputes.data) return <Loading />
-  return <div className="moderation-queue">{disputes.data.map((dispute) => <article key={dispute.id}><div><StatusBadge status={dispute.status} /><small>{dateTime(dispute.createdAt)}</small></div><h3>거래 #{dispute.transactionId}</h3><p>{dispute.reason}</p><footer><button className="button secondary small" onClick={() => resolve.mutate({ id: dispute.id, action: 'RESOLVE' })}>조정 완료</button><button className="button primary small" onClick={() => resolve.mutate({ id: dispute.id, action: 'REFUND' })}>환불 후 종료</button></footer></article>)}</div>
+  if (disputes.isLoading) return <Loading />
+  if (disputes.isError || !disputes.data) return <AdminLoadError retry={() => disputes.refetch()} />
+  const pageSize = 10
+  const pageItems = disputes.data.slice(page * pageSize, (page + 1) * pageSize)
+  return <><div className="moderation-queue">{pageItems.map((dispute) => <article key={dispute.id}><div><StatusBadge status={dispute.status} /><small>{dateTime(dispute.createdAt)}</small></div><h3>거래 #{dispute.transactionId}</h3><p>{dispute.reason}</p><footer><button className="button secondary small" onClick={() => resolve.mutate({ id: dispute.id, action: 'RESUME' })}>거래 재개</button><button className="button secondary small" onClick={() => resolve.mutate({ id: dispute.id, action: 'COMPLETE' })}>거래 완료</button><button className="button ghost small" onClick={() => resolve.mutate({ id: dispute.id, action: 'CANCEL' })}>거래 취소</button><button className="button primary small" onClick={() => resolve.mutate({ id: dispute.id, action: 'REFUND' })}>환불 후 종료</button></footer></article>)}</div><PageControls page={page} totalPages={Math.ceil(disputes.data.length / pageSize)} onPage={setPage} /></>
 }
 
 interface AdminReview { id: number; transactionId: number; reviewerNickname: string; revieweeNickname: string; rating: number; content: string; visible: boolean; createdAt: string }
@@ -386,4 +405,13 @@ function AuditLogs() {
   return <div className="admin-table-wrap"><table><thead><tr><th>시간</th><th>작업자</th><th>작업</th><th>대상</th><th>변경</th><th>사유</th></tr></thead><tbody>{logs.data.content.map((log) => (
     <tr key={log.id}><td>{dateTime(log.createdAt)}</td><td>#{log.actorId ?? '-'}</td><td><code>{log.action}</code></td><td>{log.targetType} #{log.targetId}</td><td><small>{log.beforeState || '-'} → {log.afterState || '-'}</small></td><td>{log.reason || '-'}</td></tr>
   ))}</tbody></table></div>
+}
+
+function PageControls({ page, totalPages, onPage }: { page: number; totalPages: number; onPage: (page: number) => void }) {
+  if (totalPages <= 1) return null
+  return <nav className="pagination" aria-label="페이지 이동"><button className="button small secondary" disabled={page <= 0} onClick={() => onPage(page - 1)}>이전</button><span>{page + 1} / {totalPages}</span><button className="button small secondary" disabled={page + 1 >= totalPages} onClick={() => onPage(page + 1)}>다음</button></nav>
+}
+
+function AdminLoadError({ retry }: { retry: () => unknown }) {
+  return <div className="form-alert">관리 데이터를 불러오지 못했습니다. <button className="text-button" onClick={() => retry()}>다시 시도</button></div>
 }

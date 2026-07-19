@@ -1,3 +1,4 @@
+# Development-only full stack. The default profile enables dev seed and Mock providers.
 name: tiny-secondhand
 
 services:
@@ -54,14 +55,16 @@ services:
     entrypoint: >-
       /bin/sh -c "mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-tiny-market} ${MINIO_ROOT_PASSWORD:-local-dev-only} &&
       mc mb --ignore-existing local/${MINIO_BUCKET:-product-images} &&
-      mc anonymous set download local/${MINIO_BUCKET:-product-images}"
+      mc mb --ignore-existing local/${MINIO_PRIVATE_BUCKET:-report-attachments} &&
+      mc anonymous set none local/${MINIO_BUCKET:-product-images} &&
+      mc anonymous set none local/${MINIO_PRIVATE_BUCKET:-report-attachments}"
     restart: "no"
 
   backend:
     build:
       context: ./backend
     environment:
-      SPRING_PROFILES_ACTIVE: docker,dev
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker,dev}
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-tiny_market}
       DB_USERNAME: ${POSTGRES_USER:-tiny_market}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
@@ -71,7 +74,10 @@ services:
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-tiny-market}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-local-dev-only}
       MINIO_BUCKET: ${MINIO_BUCKET:-product-images}
+      MINIO_PRIVATE_BUCKET: ${MINIO_PRIVATE_BUCKET:-report-attachments}
       APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost,http://localhost:5173}
+      APP_WEBSOCKET_ALLOWED_ORIGINS: ${APP_WEBSOCKET_ALLOWED_ORIGINS:-http://localhost,http://localhost:5173}
+      APP_TRUSTED_PROXY_ADDRESSES: ${APP_TRUSTED_PROXY_ADDRESSES:-172.16.0.0/12}
       APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-false}
       APP_PUBLIC_CHAT_ENABLED: ${APP_PUBLIC_CHAT_ENABLED:-true}
       APP_STORAGE_PROVIDER: ${APP_STORAGE_PROVIDER:-minio}
@@ -79,6 +85,8 @@ services:
       APP_PAYMENT_WEBHOOK_SECRET: ${APP_PAYMENT_WEBHOOK_SECRET:-local-payment-webhook-secret-change-me}
       APP_IDENTITY_PROVIDER: ${APP_IDENTITY_PROVIDER:-mock}
       APP_MAIL_PROVIDER: ${APP_MAIL_PROVIDER:-console}
+      APP_RESET_BASE_URL: ${APP_RESET_BASE_URL:-http://localhost/reset-password}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-local-development-encryption-key-change-me}
     depends_on:
       postgres:
         condition: service_healthy

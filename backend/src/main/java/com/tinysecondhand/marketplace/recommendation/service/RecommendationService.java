@@ -39,12 +39,12 @@ public class RecommendationService {
         Map<Long, Product> distinct = new LinkedHashMap<>();
         views.findRecent(userId, org.springframework.data.domain.PageRequest.of(0, 100))
                 .forEach(product -> distinct.putIfAbsent(product.getId(), product));
-        return distinct.values().stream()
+        List<Product> products = distinct.values().stream()
                 .filter(product -> product.getSaleStatus() != SaleStatus.DELETED
                         && product.getSaleStatus() != SaleStatus.HIDDEN)
                 .limit(30)
-                .map(productService::summary)
                 .toList();
+        return productService.summaries(products);
     }
 
     @Transactional(readOnly = true)
@@ -66,7 +66,7 @@ public class RecommendationService {
                 .forEach(item -> ordered.putIfAbsent(item.getId(), item));
         products.findTop20BySaleStatusOrderByCreatedAtDesc(SaleStatus.ON_SALE)
                 .forEach(item -> ordered.putIfAbsent(item.getId(), item));
-        return ordered.values().stream().limit(20).map(productService::summary).toList();
+        return productService.summaries(ordered.values().stream().limit(20).toList());
     }
 
     @Transactional(readOnly = true)

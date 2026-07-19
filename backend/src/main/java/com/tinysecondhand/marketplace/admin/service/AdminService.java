@@ -7,6 +7,8 @@ import com.tinysecondhand.marketplace.audit.repository.AuditLogRepository;
 import com.tinysecondhand.marketplace.audit.service.AuditService;
 import com.tinysecondhand.marketplace.common.error.BusinessException;
 import com.tinysecondhand.marketplace.common.error.ErrorCode;
+import com.tinysecondhand.marketplace.common.security.UserSessionService;
+import com.tinysecondhand.marketplace.notification.service.NotificationService;
 import com.tinysecondhand.marketplace.payment.entity.PaymentStatus;
 import com.tinysecondhand.marketplace.payment.repository.PaymentRepository;
 import com.tinysecondhand.marketplace.payment.repository.RefundRepository;
@@ -24,6 +26,7 @@ import com.tinysecondhand.marketplace.user.entity.User;
 import com.tinysecondhand.marketplace.user.entity.UserStatus;
 import com.tinysecondhand.marketplace.user.repository.UserRepository;
 import java.util.List;
+import java.util.Set;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -47,6 +50,13 @@ public class AdminService {
     private final PublicChatChannelRepository publicChannels;
     private final PublicChatMessageRepository publicMessages;
     private final JdbcTemplate jdbc;
+    private final UserSessionService sessions;
+    private final NotificationService notifications;
+    private static final Set<TradeStatus> ACTIVE_PRODUCT_TRADES = Set.of(
+            TradeStatus.PAYMENT_PENDING, TradeStatus.PAID, TradeStatus.PREPARING_SHIPMENT,
+            TradeStatus.SHIPPED, TradeStatus.DIRECT_MEETING_PENDING, TradeStatus.DELIVERED,
+            TradeStatus.PURCHASE_CONFIRMED, TradeStatus.CANCEL_REQUESTED,
+            TradeStatus.REFUND_REQUESTED, TradeStatus.DISPUTED);
 
     public AdminService(
             UserRepository users,
@@ -62,7 +72,9 @@ public class AdminService {
             ReviewService reviewService,
             PublicChatChannelRepository publicChannels,
             PublicChatMessageRepository publicMessages,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc,
+            UserSessionService sessions,
+            NotificationService notifications) {
         this.users = users;
         this.products = products;
         this.transactions = transactions;
@@ -77,6 +89,8 @@ public class AdminService {
         this.publicChannels = publicChannels;
         this.publicMessages = publicMessages;
         this.jdbc = jdbc;
+        this.sessions = sessions;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true)
@@ -148,6 +162,9 @@ public class AdminService {
                     case when ? = 'SUSPEND' then current_timestamp + interval '7 days' else null end, ?)
                 """, userId, request.action().toUpperCase(), request.reason(),
                 request.action().toUpperCase(), adminId);
+        if (target.getStatus() != UserStatus.ACTIVE) {
+            sessions.revokeAllAfterCommit(target.getLoginId());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -247,6 +264,16 @@ public class AdminService {
         }
         audit.record(admin, "PRODUCT_" + request.action().toUpperCase(), "PRODUCT", productId,
                 request.reason(), before, product.getSaleStatus().name());
+        if ("HIDE".equalsIgnoreCase(request.action())) {
+            transactions.findAllByProductIdAndStatusIn(productId, ACTIVE_PRODUCT_TRADES)
+                    .forEach(transaction -> {
+                        String target = "/transactions/" + transaction.getId();
+                        notifications.send(transaction.getBuyer().getId(), "PRODUCT_MODERATED",
+                                "거래 상품이 운영 정책에 따라 숨김 처리되었습니다.", request.reason(), target);
+                        notifications.send(transaction.getSeller().getId(), "PRODUCT_MODERATED",
+                                "거래 상품이 운영 정책에 따라 숨김 처리되었습니다.", request.reason(), target);
+                    });
+        }
     }
 
     @Transactional(readOnly = true)

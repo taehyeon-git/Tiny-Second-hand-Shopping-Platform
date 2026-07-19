@@ -6,6 +6,7 @@ import com.tinysecondhand.marketplace.auth.repository.PasswordResetTokenReposito
 import com.tinysecondhand.marketplace.common.error.BusinessException;
 import com.tinysecondhand.marketplace.common.error.ErrorCode;
 import com.tinysecondhand.marketplace.common.security.UserPrincipal;
+import com.tinysecondhand.marketplace.common.security.UserSessionService;
 import com.tinysecondhand.marketplace.user.entity.User;
 import com.tinysecondhand.marketplace.user.entity.UserProfile;
 import com.tinysecondhand.marketplace.user.entity.UserRole;
@@ -31,6 +32,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final PasswordPolicy passwordPolicy;
     private final EmailService emailService;
+    private final UserSessionService sessions;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public AuthService(
@@ -39,13 +41,15 @@ public class AuthService {
             PasswordResetTokenRepository resetTokens,
             PasswordEncoder passwordEncoder,
             PasswordPolicy passwordPolicy,
-            EmailService emailService) {
+            EmailService emailService,
+            UserSessionService sessions) {
         this.users = users;
         this.profiles = profiles;
         this.resetTokens = resetTokens;
         this.passwordEncoder = passwordEncoder;
         this.passwordPolicy = passwordPolicy;
         this.emailService = emailService;
+        this.sessions = sessions;
     }
 
     @Transactional
@@ -100,15 +104,19 @@ public class AuthService {
         }
         passwordPolicy.validate(request.newPassword());
         user.changePassword(passwordEncoder.encode(request.newPassword()));
+        sessions.revokeAllAfterCommit(user.getLoginId());
     }
 
     @Transactional
     public void requestPasswordReset(String email) {
-        users.findByEmailIgnoreCase(email).ifPresent(user -> {
+        users.findByEmailIgnoreCaseForUpdate(email).ifPresent(user -> {
+            resetTokens.findAllByUserIdAndUsedAtIsNull(user.getId())
+                    .forEach(PasswordResetToken::markUsed);
+            resetTokens.flush();
             byte[] raw = new byte[32];
             secureRandom.nextBytes(raw);
             String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-            resetTokens.save(new PasswordResetToken(
+            resetTokens.saveAndFlush(new PasswordResetToken(
                     user, sha256(token), Instant.now().plus(Duration.ofMinutes(30))));
             emailService.sendPasswordReset(user.getEmail(), token);
         });
@@ -124,6 +132,7 @@ public class AuthService {
         }
         token.getUser().changePassword(passwordEncoder.encode(newPassword));
         token.markUsed();
+        sessions.revokeAllAfterCommit(token.getUser().getLoginId());
     }
 
     public User requireUser(Long id) {
@@ -134,11 +143,11 @@ public class AuthService {
         return new UserPrincipal(
                 user.getId(),
                 user.getLoginId(),
-                user.getPasswordHash(),
                 user.getNickname(),
                 user.getRole(),
                 user.getStatus() == UserStatus.ACTIVE,
-                !user.isTemporarilyLocked());
+                !user.isTemporarilyLocked(),
+                user.getSessionVersion());
     }
 
     private AuthDtos.UserSession session(User user, UserProfile profile) {
